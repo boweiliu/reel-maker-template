@@ -110,6 +110,7 @@ const SHOT_LOOK = {
 
 let reel = EXAMPLE ? EXAMPLE_REEL : null;
 let current = 0;
+let furthestViewed = 0;
 let question = 0;
 let answers = [];
 let script = [];
@@ -118,6 +119,7 @@ let pendingStage = null;
 let pendingDisplay = null;
 let pollTimer = null;
 let takesTimer = null;
+let viewRevision = 0;
 const done = new Set();
 
 const $ = (id) => document.getElementById(id);
@@ -130,23 +132,65 @@ const reelVideoUrl = () => (EXAMPLE ? "/_media/deck-list-reel/deck-list-reel.mp4
 async function api(path, options = {}) {
   const response = await fetch(path, { headers: { "Content-Type": "application/json" }, ...options });
   const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(body.detail || "Something went wrong. Try again.");
+  if (!response.ok) throw Object.assign(new Error(body.detail || "Something went wrong. Try again."), { status: response.status });
   return body;
 }
 
-// Studio's chat for this reel, in the workspace's chat app (same workspace address, with the chat app's name).
+// The app labels are registered independently. Keep the local workspace coordinate and use Chat's own label.
 function chatLink() {
   const chatId = reel?.state?.chat_id;
   if (!chatId) return "";
-  const host = location.hostname.replace(/^reel-maker([.-])/, "chat$1");
-  const base = host !== location.hostname ? `${location.protocol}//${host}${location.port ? ":" + location.port : ""}` : document.body.dataset.chatAddress || "";
-  return base ? `${base.replace(/\/$/, "")}/?chat=${encodeURIComponent(chatId)}` : "";
+  const { chatLabel, chatAddress } = document.body.dataset;
+  const local = location.hostname.match(/^reel-maker(?:-[^.]+)?(\..*localhost)$/);
+  let base = chatAddress;
+  if (local && chatLabel) {
+    const url = new URL(location.origin);
+    url.hostname = chatLabel + local[1];
+    base = url.origin;
+  }
+  if (!base) return "";
+  const link = new URL("/", base);
+  link.searchParams.set("chat", chatId);
+  return link.href;
+}
+
+function hasSavedReel() {
+  const status = reel?.status;
+  return Boolean(!EXAMPLE && reel?.has_reel_video &&
+    !(status?.stage === "edit" && status.state === "working"));
+}
+
+function furthestSavedStep() {
+  if (hasSavedReel()) return stepIndex("edit");
+  if ((reel?.takes || []).length) return stepIndex("film");
+  if (reel?.footage) return stepIndex("footage");
+  if (reel?.script) return stepIndex("script");
+  if (reel?.tones) return stepIndex("tone");
+  if (reel?.interview) return stepIndex("interview");
+  return 0;
+}
+
+function savedNext(key) {
+  if (EXAMPLE || !reel) return null;
+  if (key === "interview" && reel.tones) return ["tone", "See saved tone"];
+  if (key === "tone" && reel.script) return ["script", "See saved script"];
+  const scriptWasRevised = reel.status?.stage === "script" && reel.status.state === "done" && reel.change?.text;
+  if (key === "script" && reel.footage && !scriptWasRevised) return ["footage", "See saved footage"];
+  if (key === "film" && hasSavedReel()) return ["edit", "Watch saved reel"];
+  return null;
+}
+
+function updateReelLinks() {
+  $("your-reels").hidden = !reelId || EXAMPLE;
+  $("watch-saved").hidden = !hasSavedReel() || (!pendingStage && current === stepIndex("edit"));
+  $("example-link").href = reelId ? `/?example=1&return=${encodeURIComponent(reelId)}` : "/?example=1";
 }
 
 function renderStepper() {
+  const availableThrough = Math.max(furthestSavedStep(), furthestViewed);
   $("stepper").innerHTML = STEPS.map((s, i) => {
     const state = i === current ? (pendingStage ? "current working" : "current") : done.has(i) ? "done" : "";
-    const locked = !EXAMPLE && i > current && !done.has(i);
+    const locked = !EXAMPLE && i > availableThrough;
     return `<button class="stepper-item ${state}" data-index="${i}" ${locked || pendingStage ? "disabled" : ""}>
       <span class="num">${done.has(i) && i !== current ? "&#10003;" : i + 1}</span>${s.title}</button>`;
   }).join("");
@@ -160,22 +204,25 @@ function renderStepper() {
 }
 
 function go(index) {
+  viewRevision += 1;
   clearTimeout(pollTimer);
   clearTimeout(takesTimer);
   pendingStage = null;
   current = index;
+  furthestViewed = Math.max(furthestViewed, index);
   for (let j = 0; j < index; j += 1) done.add(j);
   document.querySelectorAll(".step").forEach((el) => { el.hidden = el.dataset.step !== STEPS[index].key; });
   const step = STEPS[index];
   document.querySelector(".step-nav").hidden = false;
   $("next").hidden = !step.next;
   $("next").disabled = false;
-  $("next").textContent = step.next || "";
+  $("next").textContent = savedNext(step.key)?.[1] || step.next || "";
   $("back").style.visibility = index === 0 ? "hidden" : "visible";
   $("project-name").textContent = reel ? `${appName()} reel` : "";
   ({ app: renderApps, interview: renderQuestion, tone: renderTones, script: renderScript, footage: renderFootage, film: renderFilm, edit: renderEdit })[step.key]();
   document.querySelectorAll(".step video").forEach((v) => (v.closest(".step").hidden ? v.pause() : null));
   renderStepper();
+  updateReelLinks();
   $("panel").scrollTop = 0;
 }
 
@@ -203,8 +250,30 @@ async function renderApps() {
     $("app-grid").querySelectorAll(".app-tile").forEach((t) => t.classList.toggle("selected", t === tile));
     $("next").disabled = false;
   }));
-  $("past-reels").hidden = reels.length === 0;
-  $("past-reel-list").innerHTML = reels.map((r) => `<a class="past-reel" href="/?reel=${escapeHtml(r.id)}">${escapeHtml(r.app)} <span>${new Date(r.created_at * 1000).toLocaleString()}</span></a>`).join("");
+  renderReelList(reels, "past");
+}
+
+function renderReelList(reels, place) {
+  $(`${place}-reels`).hidden = reels.length === 0;
+  $(`${place}-reel-list`).innerHTML = reels.map((r) => `<a class="past-reel" href="/?reel=${encodeURIComponent(r.id)}">${escapeHtml(r.app)} <span>${r.has_video ? "Has video · " : ""}${new Date(r.created_at * 1000).toLocaleString()}</span></a>`).join("");
+}
+
+const draftKey = () => `reel-maker:interview:${reelId}`;
+function saveInterviewDraft() {
+  if (EXAMPLE || !reelId || reel?.answers || reel?.tones) return;
+  try { sessionStorage.setItem(draftKey(), JSON.stringify({ answers, question })); } catch {}
+}
+
+function loadInterviewDraft() {
+  if (reel.answers || reel.tones) return;
+  try {
+    const draft = JSON.parse(sessionStorage.getItem(draftKey()) || "null");
+    const count = reel.interview?.questions?.length || 0;
+    if (draft && Array.isArray(draft.answers) && Number.isInteger(draft.question) && draft.question >= 0 && draft.question < count) {
+      answers = draft.answers;
+      question = draft.question;
+    }
+  } catch {}
 }
 
 // ---- Step 2: the interview ----
@@ -213,18 +282,19 @@ function renderQuestion() {
   if (!answers.length) answers = (reel.answers?.answers || questions.map(() => "")).slice();
   const item = questions[question];
   if (!item) return;
+  const reviewing = Boolean(savedNext("interview"));
   $("q-count").textContent = `Question ${question + 1} of ${questions.length}`;
   $("q-bar").style.width = `${((question + 1) / questions.length) * 100}%`;
   $("question-host").innerHTML = `
     <h1>${escapeHtml(item.q)}</h1>
     <p class="lede">${escapeHtml(item.help)}</p>
     ${item.quote ? `<blockquote>${escapeHtml(item.quote)}</blockquote>` : ""}
-    <div class="guess"><span>Studio's guess</span><p>${escapeHtml(item.guess)}</p><button class="ghost small" id="use-guess">That's right</button></div>
-    <textarea id="answer" rows="4" placeholder="In your own words. Short is fine; specific details help most.">${escapeHtml(answers[question] || "")}</textarea>`;
-  $("use-guess").addEventListener("click", () => { $("answer").value = item.guess; answers[question] = item.guess; });
-  $("answer").addEventListener("input", (e) => { answers[question] = e.target.value; });
+    <div class="guess"><span>Studio's guess</span><p>${escapeHtml(item.guess)}</p><button class="ghost small" id="use-guess" ${reviewing ? "hidden" : ""}>That's right</button></div>
+    <textarea id="answer" rows="4" ${reviewing ? "readonly" : ""} placeholder="In your own words. Short is fine; specific details help most.">${escapeHtml(answers[question] || "")}</textarea>`;
+  $("use-guess").addEventListener("click", () => { $("answer").value = item.guess; answers[question] = item.guess; saveInterviewDraft(); });
+  $("answer").addEventListener("input", (e) => { answers[question] = e.target.value; saveInterviewDraft(); });
   $("q-prev").disabled = question === 0;
-  $("q-next").textContent = question === questions.length - 1 ? "Done with questions" : "Next question";
+  $("q-next").textContent = question === questions.length - 1 ? (reviewing ? "See saved tone" : "Done with questions") : "Next question";
 }
 
 // ---- Step 3: tone ----
@@ -233,7 +303,7 @@ function renderTones() {
   const chosen = reel.choice?.tone || tones.tones.find((t) => t.recommended)?.key || tones.tones[0]?.key;
   $("story-line").textContent = tones.story ? `The story: ${tones.story}` : "";
   $("tones").innerHTML = tones.tones.map((t) => `
-    <label class="tone"><input type="radio" name="tone" value="${escapeHtml(t.key)}" ${t.key === chosen ? "checked" : ""}>
+    <label class="tone"><input type="radio" name="tone" value="${escapeHtml(t.key)}" ${t.key === chosen ? "checked" : ""} ${savedNext("tone") ? "disabled" : ""}>
       <div><b>${escapeHtml(t.name)}</b> ${t.recommended ? '<em class="badge">Studio\'s pick</em>' : ""}<p>"${escapeHtml(t.hook)}"</p></div></label>`).join("");
 }
 
@@ -300,21 +370,41 @@ function renderFootage() {
   $("privacy-list").innerHTML = (footage.privacy || []).map((p) => `<li>${escapeHtml(p)}</li>`).join("");
 }
 
-// ---- Step 6: film the take on the phone ----
+// ---- Step 6: film the take on this device or a phone ----
+function recorderPath() {
+  return EXAMPLE ? "/phone?example=1" : `/phone?reel=${encodeURIComponent(reelId)}`;
+}
+
+function recorderLink() {
+  const address = document.body.dataset.publicAddress;
+  return !window.isSecureContext && address ? new URL(recorderPath(), address).href : recorderPath();
+}
+
 function renderFilm() {
-  const phonePath = EXAMPLE ? "phone?example=1" : `phone?reel=${encodeURIComponent(reelId)}`;
-  const target = (document.body.dataset.publicAddress || location.origin + "/") + phonePath;
-  $("qr").src = "/qr.svg?data=" + encodeURIComponent(target);
-  $("phone-url").href = target;
-  $("phone-url").textContent = target;
-  $("phone-link").href = "/" + phonePath;
-  document.querySelector(".on-phone").href = "/" + phonePath;
+  const path = recorderPath();
+  const address = document.body.dataset.publicAddress;
+  $("phone-link").href = recorderLink();
+  $("qr-card").hidden = $("phone-sharing").hidden = !address;
+  $("phone-sharing-unavailable").hidden = Boolean(address);
+  if (address) {
+    const target = new URL(path, address).href;
+    $("qr").src = "/qr.svg?data=" + encodeURIComponent(target);
+    $("phone-url").href = target;
+    $("phone-url").textContent = target;
+  }
   $("simulate-take").hidden = true;
   renderTakes();
   if (!EXAMPLE) {
+    const revision = viewRevision;
     const poll = async () => {
-      try { reel = (await api(`/api/reels/${reelId}`)).reel; renderTakes(); } catch (error) { /* try again next tick */ }
-      takesTimer = setTimeout(poll, 3000);
+      try {
+        const updated = (await api(`/api/reels/${reelId}`)).reel;
+        if (viewRevision !== revision) return;
+        reel = updated;
+        renderTakes();
+        updateReelLinks();
+      } catch (error) { /* try again next tick */ }
+      if (viewRevision === revision) takesTimer = setTimeout(poll, 3000);
     };
     takesTimer = setTimeout(poll, 3000);
   }
@@ -324,14 +414,23 @@ function renderTakes() {
   const takes = reel.takes || [];
   const chosen = reel.choice?.take || takes[takes.length - 1]?.name;
   $("desk-takes").innerHTML = takes.length
-    ? takes.map((t) => `<div class="take-row got ${t.name === chosen ? "chosen" : ""}"><span class="dot"></span> Take ${t.number} &middot; from your phone ${t.name === chosen ? '<em class="badge">Using this one</em>' : ""}</div>`).join("")
+    ? takes.map((t) => `<div class="take-row got ${t.name === chosen ? "chosen" : ""}"><span class="dot"></span> Take ${t.number} ${t.name === chosen ? '<em class="badge">Using this one</em>' : ""}</div>`).join("")
     : '<div class="take-row waiting"><span class="dot"></span> Waiting for your take...</div>';
-  if (current === stepIndex("film")) $("next").disabled = !takes.length;
+  const failedCut = reel.status?.stage === "edit" && reel.status.state === "failed";
+  $("recut-take").hidden = !hasSavedReel() || !takes.length || (!failedCut && chosen === reel.state?.cut_take);
+  if (current === stepIndex("film")) {
+    $("next").disabled = !takes.length && !hasSavedReel();
+    $("next").textContent = savedNext("film")?.[1] || STEPS[current].next;
+  }
 }
 
 // ---- Step 7: the reel ----
 function renderEdit() {
   const result = reel.reel || {};
+  const missing = !reel.has_reel_video;
+  $("missing-final").hidden = !missing;
+  $("final-video").hidden = missing;
+  $("desk-share").hidden = missing;
   $("edit-version").textContent = `Version ${EXAMPLE ? result.version || 1 : cutNumber()}`;
   if ($("final-video").dataset.src !== reelVideoUrl()) {
     $("final-video").src = reelVideoUrl();
@@ -340,13 +439,18 @@ function renderEdit() {
   $("reel-checks").innerHTML = (result.checks || []).map((c) => `<li class="done">${escapeHtml(c)}</li>`).join("");
   $("reel-notes").innerHTML = (result.notes || []).map((n) => `<li>${escapeHtml(n)}</li>`).join("");
   const appSlug = (reel.request?.app?.name || "my-app").replace(/[^a-z0-9-]/gi, "");
-  renderShare($("desk-share"), { videoUrl: reelVideoUrl(), fileName: `${appSlug}-reel.mp4`, caption: result.caption || "" });
+  renderShare($("desk-share"), {
+    videoUrl: reelVideoUrl(), fileName: `${appSlug}-reel.mp4`, caption: result.caption || "",
+    filesUrl: reel.video_file_url, sharePage: recorderLink(),
+  });
 }
 
 // ---- Waiting on Studio ----
 // ``display`` picks the waiting screen's words (a change request reads differently); the stage is what Studio runs.
 function showPending(display, landsOn) {
+  viewRevision += 1;
   clearTimeout(pollTimer);
+  clearTimeout(takesTimer);
   pendingDisplay = display;
   pendingStage = STAGES[display].stage || display;
   current = stepIndex(landsOn ?? STAGES[display].lands);
@@ -359,11 +463,15 @@ function showPending(display, landsOn) {
   $("pending-health").hidden = true;
   $("pending-history").innerHTML = "";
   $("pending-live").textContent = "";
+  $("pending-timing").open = false;
+  $("pending-samples").replaceChildren();
+  drawEstimate();
   $("skip-wait").hidden = !EXAMPLE;
   const link = chatLink();
   $("pending-chat").hidden = !link;
   $("pending-chat").href = link || "#";
   renderStepper();
+  updateReelLinks();
   $("panel").scrollTop = 0;
   if (EXAMPLE) { tickExample(STAGES[display].items, 0); return; }
   poll();
@@ -380,10 +488,15 @@ function tickExample(labels, active) {
 }
 
 async function poll() {
+  const stage = pendingStage;
+  const revision = viewRevision;
+  if (!stage) return;
   try {
-    reel = (await api(`/api/reels/${reelId}`)).reel;
+    const updated = (await api(`/api/reels/${reelId}`)).reel;
+    if (viewRevision !== revision) return;
+    reel = updated;
   } catch (error) {
-    pollTimer = setTimeout(poll, 4000);
+    if (viewRevision === revision) pollTimer = setTimeout(poll, 4000);
     return;
   }
   const status = reel.status || {};
@@ -395,10 +508,37 @@ async function poll() {
     return;
   }
   drawHealth(status, reel.health || {});
+  drawEstimate();
+  updateReelLinks();
   pollTimer = setTimeout(poll, 2500);
 }
 
 const ago = (seconds) => (seconds < 60 ? `${Math.max(1, Math.round(seconds))} seconds` : `${Math.round(seconds / 60)} min`);
+
+function drawEstimate() {
+  const estimate = $("pending-estimate");
+  const details = $("pending-timing");
+  const status = reel?.status;
+  const timing = reel?.timing;
+  estimate.hidden = EXAMPLE || status?.state !== "working" || status.stage !== pendingStage;
+  const samples = !estimate.hidden && timing?.started_at === status.requested_at ? timing.samples || [] : [];
+  details.hidden = !samples.length;
+  if (!samples.length) {
+    estimate.textContent = "Time estimate available after this step has run once.";
+    $("pending-samples").replaceChildren();
+    return;
+  }
+  const durations = samples.map((run) => run.finished_at - run.started_at).sort((a, b) => a - b);
+  const mid = Math.floor(durations.length / 2);
+  const median = durations.length % 2 ? durations[mid] : (durations[mid - 1] + durations[mid]) / 2;
+  const usual = median < 60 ? "Under a minute" : `About ${Math.round(median / 60)} min`;
+  const passedUsualTime = Date.now() / 1000 - timing.started_at >= median;
+  const text = passedUsualTime ? `Still working. Usual time: ${usual.toLowerCase()}.` : `${usual} for this step.`;
+  if (estimate.textContent !== text) estimate.textContent = text;
+  if (!$("pending-samples").childElementCount) {
+    $("pending-samples").innerHTML = samples.map((run) => `<li><a href="/?reel=${encodeURIComponent(run.reel_id)}" target="_blank" rel="noopener">${escapeHtml(new Date(run.finished_at * 1000).toLocaleString())}</a> · ${ago(run.finished_at - run.started_at)}</li>`).join("");
+  }
+}
 
 // What the app's watcher knows about Studio's chat for this step (see watchdog.py): how long it has been at it,
 // when it last did anything, and anything that went wrong and what the app did about it.
@@ -417,12 +557,15 @@ function drawHealth(status, health) {
     `<li>${new Date(item.at * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}: ${escapeHtml(item.text)}</li>`).join("");
 }
 
-async function advance(display, inputs, landsOn) {
+async function advance(display, inputs, landsOn, recut = false) {
   if (EXAMPLE) { showPending(display, landsOn); return; }
   const stage = STAGES[display].stage || display;
   $("next").disabled = true;
   try {
-    reel = (await api(`/api/reels/${reelId}/advance`, { method: "POST", body: JSON.stringify({ stage, inputs }) })).reel;
+    reel = (await api(`/api/reels/${reelId}/advance`, { method: "POST", body: JSON.stringify({ stage, inputs, recut }) })).reel;
+    if (stage === "story") {
+      try { sessionStorage.removeItem(draftKey()); } catch {}
+    }
     showPending(display, landsOn);
   } catch (error) {
     $("next").disabled = false;
@@ -433,6 +576,8 @@ async function advance(display, inputs, landsOn) {
 // ---- Buttons ----
 $("next").addEventListener("click", async () => {
   const key = STEPS[current].key;
+  const saved = savedNext(key);
+  if (saved) { go(stepIndex(saved[0])); return; }
   if (key === "app") {
     if (EXAMPLE) { done.add(current); showPending("research"); return; }
     if (reel) { go(stepIndex("interview")); return; }
@@ -441,6 +586,7 @@ $("next").addEventListener("click", async () => {
       reel = (await api("/api/reels", { method: "POST", body: JSON.stringify({ app: selectedApp }) })).reel;
       reelId = reel.id;
       history.replaceState(null, "", `/?reel=${reelId}`);
+      window.dispatchEvent(new Event("reel-maker:location"));
       showPending("research");
     } catch (error) {
       $("next").disabled = false;
@@ -458,12 +604,18 @@ $("next").addEventListener("click", async () => {
   if (key === "footage") { go(stepIndex("film")); return; }
   if (key === "film") return advance("edit", { choice: { take: reel.choice?.take || reel.takes[reel.takes.length - 1]?.name } });
 });
+$("recut-take").addEventListener("click", () => {
+  if (!reel?.takes?.length) return;
+  advance("edit", { choice: { take: reel.choice?.take || reel.takes[reel.takes.length - 1]?.name } }, "edit", true);
+});
+$("watch-saved").addEventListener("click", () => { if (hasSavedReel()) go(stepIndex("edit")); });
 $("back").addEventListener("click", () => go(Math.max(current - 1, 0)));
 $("q-next").addEventListener("click", () => {
   const count = reel.interview?.questions?.length || 0;
-  if (question < count - 1) { question += 1; renderQuestion(); } else { $("next").click(); }
+  if (question < count - 1) { question += 1; saveInterviewDraft(); renderQuestion(); } else { $("next").click(); }
 });
-$("q-prev").addEventListener("click", () => { if (question > 0) { question -= 1; renderQuestion(); } });
+$("q-prev").addEventListener("click", () => { if (question > 0) { question -= 1; saveInterviewDraft(); renderQuestion(); } });
+$("resume-retry").addEventListener("click", () => location.reload());
 $("skip-wait").addEventListener("click", () => go(current));
 $("pending-retry").addEventListener("click", async () => {
   $("pending-retry").disabled = true;
@@ -491,17 +643,37 @@ $("edit-ask-send").addEventListener("click", () => {
   advance("edit-change", { change: { text } }, "edit");
 });
 $("copy-phone-url").addEventListener("click", async () => {
-  await navigator.clipboard.writeText($("phone-url").href);
-  $("copy-phone-url").textContent = "Copied";
+  const status = $("copy-phone-status");
+  status.hidden = false;
+  try {
+    await navigator.clipboard.writeText($("phone-url").href);
+    status.textContent = "Link copied.";
+  } catch {
+    status.textContent = "Press and hold or right-click the link to copy it.";
+  }
 });
+
+function openRecorderTab(event) {
+  if (window.top === window.self) return;
+  event.preventDefault();
+  const url = event.currentTarget.href;
+  if (openStandaloneTab(url)) {
+    $("recorder-link-status").hidden = true;
+  } else {
+    const status = $("recorder-link-status");
+    status.textContent = `Open this link in your regular browser: ${url}`;
+    status.hidden = false;
+  }
+}
+$("phone-link").addEventListener("click", openRecorderTab);
+$("phone-url").addEventListener("click", openRecorderTab);
 
 // Where a reel picks up again: a stage still running shows the waiting screen; a finished one lands on its step.
 function resume() {
   const status = reel.status || {};
   const stage = STAGES[status.stage] ? status.stage : "research";
   if (status.state === "working" || status.state === "failed") { showPending(stage); return; }
-  if (stage === "footage" && (reel.takes || []).length) { go(stepIndex("film")); return; }
-  go(stepIndex(STAGES[stage].lands));
+  go(Math.max(stepIndex(STAGES[stage].lands), furthestSavedStep()));
 }
 
 async function start() {
@@ -511,23 +683,38 @@ async function start() {
     $("example-banner").hidden = false;
     $("example-link").hidden = true;
     $("skip-wait").textContent = "Skip ahead";
+    const returnReel = params.get("return");
+    if (/^[a-z0-9]{12}$/.test(returnReel || "")) {
+      $("leave-example").href = `/?reel=${encodeURIComponent(returnReel)}`;
+      $("leave-example").textContent = "Back to your reel";
+    }
     go(0);
     return;
   }
   if (reelId) {
     try {
       reel = (await api(`/api/reels/${reelId}`)).reel;
+      if (!reel) throw new Error("Missing reel");
+      loadInterviewDraft();
       $("welcome").hidden = true;
       $("layout").hidden = false;
       resume();
       return;
     } catch (error) {
-      history.replaceState(null, "", "/");
+      const missing = error.status === 404;
+      if (missing) history.replaceState(null, "", "/");
+      $("resume-message").textContent = missing
+        ? "This reel couldn’t be found. Check Your reels below."
+        : "Couldn’t open this reel. Try again, or look for it under Your reels.";
+      $("resume-message").hidden = false;
+      $("resume-retry").hidden = missing;
       reelId = "";
     }
   }
   $("layout").hidden = true;
   $("welcome").hidden = false;
+  try { renderReelList((await api("/api/reels")).reels, "welcome"); }
+  catch { /* The viewer can still try reloading or start a new reel. */ }
 }
 
 start();

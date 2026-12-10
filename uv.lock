@@ -34,6 +34,7 @@ name = "app-manifest"
 version = "0.1.0"
 source = { editable = "../../system/libs/app_manifest" }
 dependencies = [
+    { name = "app-registration" },
     { name = "click" },
     { name = "flask" },
     { name = "imbue-common" },
@@ -45,9 +46,10 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "app-registration", editable = "../../system/libs/app_registration" },
     { name = "click", specifier = ">=8.1" },
     { name = "flask", specifier = ">=3.0" },
-    { name = "imbue-common", git = "https://github.com/imbue-ai/mngr?subdirectory=libs%2Fimbue_common&rev=e6ab2a4966f46511e9a45bb762c47a2aa36858c6" },
+    { name = "imbue-common", git = "https://github.com/imbue-ai/mngr?subdirectory=libs%2Fimbue_common&rev=1a3f05d2077631ad0b43e1be3cec50fc5dc37749" },
     { name = "loguru", specifier = ">=0.7" },
     { name = "pathspec", specifier = ">=1.1" },
     { name = "pydantic", specifier = ">=2.0" },
@@ -55,7 +57,17 @@ requires-dist = [
 ]
 
 [package.metadata.requires-dev]
-dev = [{ name = "ty", specifier = "==0.0.85" }]
+dev = [{ name = "ty", specifier = "==0.0.87" }]
+
+[[package]]
+name = "app-registration"
+version = "0.1.0"
+source = { editable = "../../system/libs/app_registration" }
+
+[package.metadata]
+
+[package.metadata.requires-dev]
+dev = [{ name = "ty", specifier = "==0.0.87" }]
 
 [[package]]
 name = "app-schema"
@@ -67,6 +79,7 @@ dependencies = [
     { name = "imbue-common" },
     { name = "loguru" },
     { name = "pydantic" },
+    { name = "workspace-layout" },
 ]
 
 [package.optional-dependencies]
@@ -78,17 +91,18 @@ testing = [
 requires-dist = [
     { name = "app-manifest", editable = "../../system/libs/app_manifest" },
     { name = "flask", specifier = ">=3.0" },
-    { name = "imbue-common", git = "https://github.com/imbue-ai/mngr?subdirectory=libs%2Fimbue_common&rev=e6ab2a4966f46511e9a45bb762c47a2aa36858c6" },
+    { name = "imbue-common", git = "https://github.com/imbue-ai/mngr?subdirectory=libs%2Fimbue_common&rev=1a3f05d2077631ad0b43e1be3cec50fc5dc37749" },
     { name = "loguru", specifier = ">=0.7" },
     { name = "openapi-spec-validator", marker = "extra == 'testing'", specifier = ">=0.7" },
     { name = "pydantic", specifier = ">=2.0" },
+    { name = "workspace-layout", editable = "../../system/libs/workspace_layout" },
 ]
 provides-extras = ["testing"]
 
 [package.metadata.requires-dev]
 dev = [
     { name = "app-schema", extras = ["testing"], editable = "../../system/libs/app_schema" },
-    { name = "ty", specifier = "==0.0.85" },
+    { name = "ty", specifier = "==0.0.87" },
 ]
 
 [[package]]
@@ -766,7 +780,7 @@ wheels = [
 [[package]]
 name = "imbue-common"
 version = "0.1.22"
-source = { git = "https://github.com/imbue-ai/mngr?subdirectory=libs%2Fimbue_common&rev=e6ab2a4966f46511e9a45bb762c47a2aa36858c6#e6ab2a4966f46511e9a45bb762c47a2aa36858c6" }
+source = { git = "https://github.com/imbue-ai/mngr?subdirectory=libs%2Fimbue_common&rev=1a3f05d2077631ad0b43e1be3cec50fc5dc37749#1a3f05d2077631ad0b43e1be3cec50fc5dc37749" }
 dependencies = [
     { name = "argon2-cffi" },
     { name = "boto3" },
@@ -1828,6 +1842,28 @@ sdist = { url = "https://files.pythonhosted.org/packages/1a/e4/f0f252c65f9bf7c40
 wheels = [
     { url = "https://files.pythonhosted.org/packages/bd/df/5593480bc1e932eeae28e4fa182ab68174edd0d77409ced3b6491d02d1d5/win32_setctime-1.2.1-py3-none-any.whl", hash = "sha256:a9edc685b35414bec69392c866ed82456ad125ac4a6a4b703ec1d8b462d4f477", size = 4215, upload-time = "2026-10-25T18:21:30.939Z" },
 ]
+
+[[package]]
+name = "workspace-layout"
+version = "0.1.0"
+source = { editable = "../../system/libs/workspace_layout" }
+dependencies = [
+    { name = "app-manifest" },
+    { name = "imbue-common" },
+    { name = "loguru" },
+    { name = "pydantic" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "app-manifest", editable = "../../system/libs/app_manifest" },
+    { name = "imbue-common", git = "https://github.com/imbue-ai/mngr?subdirectory=libs%2Fimbue_common&rev=1a3f05d2077631ad0b43e1be3cec50fc5dc37749" },
+    { name = "loguru", specifier = ">=0.7" },
+    { name = "pydantic", specifier = ">=2.12" },
+]
+
+[package.metadata.requires-dev]
+dev = [{ name = "ty", specifier = "==0.0.87" }]
 
 [[package]]
 name = "wsproto"

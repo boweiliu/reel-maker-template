@@ -99,6 +99,7 @@ textarea, .ask input { width: 100%; font: inherit; border: 1px solid var(--line)
 .privacy ul { margin: 8px 0 12px; padding-left: 18px; color: var(--muted); }
 
 .film-layout { display: flex; gap: 36px; align-items: flex-start; }
+.recorder-link { display: inline-block; margin-bottom: 18px; text-decoration: none; }
 .qr-card { background: #fff; border: 1px solid var(--line); border-radius: 18px; padding: 22px; text-align: center; width: 290px; flex-shrink: 0; }
 .qr-card img { display: block; margin: 0 auto 10px; }
 .qr-card p { margin: 0 0 6px; font-weight: 600; }
@@ -118,25 +119,36 @@ textarea, .ask input { width: 100%; font: inherit; border: 1px solid var(--line)
 .checklist { list-style: none; padding: 0; margin: 0 0 12px; display: flex; flex-direction: column; gap: 8px; font-size: 15px; }
 .checklist li::before { content: "\2713"; color: var(--ok); font-weight: 700; margin-right: 8px; }
 
-/* Phone page */
-body.phone { background: #fff; padding-bottom: 120px; }
-.phone-head { position: sticky; top: 0; background: rgba(255,255,255,.96); border-bottom: 1px solid var(--line); padding: 12px 18px; z-index: 2; }
+/* Recorder page */
+body.phone { background: #fff; padding-bottom: calc(172px + env(safe-area-inset-bottom)); }
+.phone-head { background: #fff; border-bottom: 1px solid var(--line); padding: 10px 18px; }
 .phone-tips { margin-top: 6px; font-size: 14px; color: var(--muted); }
 .phone-tips ol { margin: 6px 0 2px; padding-left: 20px; }
-.prompter { padding: 10px 18px; }
+.record-stage { display: flex; max-width: 1080px; margin: 0 auto; align-items: flex-start; }
+#camera-preview { margin: 10px 0 10px 18px; width: min(36%, 360px); max-height: 60vh; background: #241e19; object-fit: contain; border-radius: 12px; transform: scaleX(-1); }
+.prompter { flex: 1; min-width: 0; max-height: 66vh; overflow-y: auto; overscroll-behavior-y: contain; padding: 10px 18px; }
 .prompter p { font-size: 25px; line-height: 1.35; font-weight: 600; margin: 0 0 20px; }
 .prompter span { display: block; font-size: 12px; color: var(--muted); font-weight: 500; }
-.phone-takes { padding: 14px 18px 4px; border-bottom: 1px solid var(--line); }
+.phone-takes { max-width: 720px; margin: 0 auto; padding: 14px 18px 4px; border-top: 1px solid var(--line); }
 .phone-takes h2 { font-size: 15px; margin: 0 0 10px; color: var(--muted); }
 .phone-take { margin-bottom: 14px; }
 .phone-take video { width: 100%; max-height: 50vh; border-radius: 12px; background: #000; }
 .phone-take-row { display: flex; align-items: center; gap: 10px; margin-top: 6px; font-size: 14px; }
 .phone-take-row .sent { color: var(--ok); }
 .phone-take-row .badge, .phone-take-row button { margin-left: auto; }
-.record-bar { position: fixed; left: 0; right: 0; bottom: 0; padding: 14px 18px calc(14px + env(safe-area-inset-bottom)); background: linear-gradient(transparent, #fff 30%); }
-.record-button { display: flex; align-items: center; justify-content: center; gap: 12px; background: var(--accent); color: #fff; font-size: 20px; font-weight: 700; border-radius: 18px; padding: 20px; box-shadow: 0 6px 20px rgba(245, 13, 0, .35); cursor: pointer; }
-.record-button input { display: none; }
-.rec-dot { width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 4px rgba(255,255,255,.35); }
+.record-bar { position: fixed; z-index: 3; left: 0; right: 0; bottom: 0; padding: 10px 18px calc(10px + env(safe-area-inset-bottom)); background: #fff; border-top: 1px solid var(--line); }
+.record-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.record-button { display: flex; align-items: center; justify-content: center; gap: 10px; background: var(--accent); color: #fff; font-size: 17px; font-weight: 700; border: 0; border-radius: 12px; padding: 12px 16px; }
+.record-button:disabled { opacity: .6; }
+.rec-dot { width: 12px; height: 12px; border-radius: 50%; background: #fff; }
+.record-status { margin: 6px 0 0; font-size: 14px; }
+@media (max-width: 560px) {
+  .record-stage { flex-direction: column; align-items: stretch; }
+  #camera-preview { width: auto; max-width: calc(100% - 36px); max-height: 23dvh; margin: 8px auto 0; }
+  .prompter { max-height: 62dvh; }
+  #camera-preview:not([hidden]) + .prompter { max-height: 44dvh; }
+  .prompter p { font-size: 22px; }
+}
 
 /* Waiting screen: Studio is working, the user just waits */
 .pending { display: flex; flex-direction: column; align-items: center; text-align: center; padding-top: 6vh; }
@@ -157,12 +169,10 @@ body.phone { background: #fff; padding-bottom: 120px; }
 .pending-aside { margin: 0 0 14px; }
 .stepper-item.working .num { border-color: var(--accent); border-right-color: transparent; color: transparent; animation: spin .8s linear infinite; }
 
-.on-phone { display: none; }
 
 /* Narrow screens: the walkthrough on a phone */
 @media (max-width: 760px) {
-  .topbar { padding: 10px 14px; gap: 10px; }
-  .topbar .subtle-link { display: none; }
+  .topbar { padding: 10px 14px; gap: 10px; flex-wrap: wrap; }
   .project { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .layout { flex-direction: column; height: auto; min-height: calc(100vh - 49px); }
   .stepper { width: auto; flex-direction: row; overflow-x: auto; padding: 10px 12px; border-right: 0; border-bottom: 1px solid var(--line); gap: 6px; scrollbar-width: none; }
@@ -187,10 +197,9 @@ body.phone { background: #fff; padding-bottom: 120px; }
   .pending-list { min-width: 0; width: 100%; }
 }
 
-/* On a phone the QR code is pointless: send people straight to the recorder */
+/* Use the direct link rather than showing a QR code on a narrow device. */
 @media (max-width: 760px) and (pointer: coarse) {
   .qr-card { display: none; }
-  .on-phone { display: block; text-align: center; font-size: 18px; padding: 16px; }
 }
 .version { font-size: 13px; font-weight: 600; color: var(--muted); background: #fff; border: 1px solid var(--line); border-radius: 99px; padding: 3px 10px; vertical-align: middle; margin-left: 6px; }
 
@@ -208,7 +217,7 @@ body.phone { background: #fff; padding-bottom: 120px; }
 .primary.dark { background: var(--ink); }
 .share-label { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 16px 0 6px; }
 .share-platforms { display: flex; gap: 8px; flex-wrap: wrap; }
-.platform { background: #fff; border: 1px solid var(--line); border-radius: 99px; padding: 7px 14px; font-size: 14px; font-weight: 600; }
+.platform { background: #fff; color: var(--ink); text-decoration: none; border: 1px solid var(--line); border-radius: 99px; padding: 7px 14px; font-size: 14px; font-weight: 600; }
 .platform:hover { border-color: var(--ink); }
 .share-caption { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 .share-caption textarea { font-size: 14px; }
@@ -220,6 +229,9 @@ body.phone { background: #fff; padding-bottom: 120px; }
 .phone-ready h2 { font-size: 22px; margin: 0 0 10px; }
 .phone-ready video { width: 100%; max-height: 60vh; border-radius: 14px; background: #000; }
 .phone-ready .share-main > * { flex: 1; text-align: center; font-size: 17px; padding: 14px; }
+.share-main [data-role="files"] { display: none; }
+body[data-studio-shell="true"] .share-main.has-file [data-role="files"] { display: inline-block; }
+body[data-studio-shell="true"] .share-main.has-file [data-role="save"] { display: none; }
 .pretend { margin: 4px 0 14px; }
 
 @media (max-width: 760px) {

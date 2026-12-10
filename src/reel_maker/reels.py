@@ -48,6 +48,7 @@ JSON_FILES = (
 # The newest takes kept per reel; older ones are deleted as new ones arrive, so phone recordings of hundreds of
 # megabytes each cannot fill the disk.
 MAX_TAKES = 12
+ESTIMATE_SAMPLE_LIMIT = 10
 # Requests that change a reel's files one at a time: a double click must not start a stage twice.
 REEL_LOCK = threading.RLock()
 REEL_ID_PATTERN = re.compile(r"^[a-z0-9]{12}$")
@@ -56,6 +57,7 @@ VIDEO_SUFFIXES = {"video/mp4": "mp4", "video/quicktime": "mov", "video/webm": "w
 
 REPO = Path(__file__).resolve().parents[2]
 CONTRACT_PATH = REPO / "docs" / "agent-contract.md"
+STUDIO_END_CARD = REPO / "brand" / "studio-end-card.mp4"
 # Lauren's skill, shipped with the app unchanged: the reel agent reads it from here, not from the workspace's skills.
 SKILL_PATH = REPO / "skills" / "make-app-reel" / "SKILL.md"
 
@@ -102,7 +104,14 @@ def reel_snapshot(data_dir: Path, reel_id: str) -> dict[str, Any]:
     snapshot: dict[str, Any] = {name.removesuffix(".json"): read_json(folder, name) for name in JSON_FILES}
     snapshot["id"] = reel_id
     snapshot["takes"] = list_takes(folder)
-    snapshot["has_reel_video"] = (folder / "reel.mp4").is_file()
+    video_path = folder.resolve() / "reel.mp4"
+    snapshot["has_reel_video"] = video_path.is_file()
+    snapshot["video_file_url"] = (
+        video_path.as_uri() if snapshot["has_reel_video"] and not folder.is_symlink() and not video_path.is_symlink()
+        else None
+    )
+    timing = read_json(folder, "timing.json") or {}
+    snapshot["timing"] = timing.get("active")
     return snapshot
 
 
@@ -114,7 +123,7 @@ def list_reels(data_dir: Path) -> list[dict[str, Any]]:
     for entry in folder.iterdir():
         state = read_json(entry, "state.json") if entry.is_dir() else None
         if state:
-            found.append({"id": entry.name, **state})
+            found.append({"id": entry.name, **state, "has_video": (entry / "reel.mp4").is_file()})
     return sorted(found, key=lambda reel: reel.get("created_at", 0), reverse=True)
 
 
@@ -179,11 +188,56 @@ def kickoff_message(folder: Path, app_name: str) -> str:
 
 
 def stage_message(folder: Path, stage: str) -> str:
-    return f"REEL STAGE: {stage}\nReel folder: {folder.resolve()}"
+    message = f"REEL STAGE: {stage}\nReel folder: {folder.resolve()}"
+    if stage in ("script", "footage", "edit"):
+        message += f"\nFollow the Studio end card direction in {CONTRACT_PATH}. The supplied clip is {STUDIO_END_CARD}."
+    return message
 
 
-def mark_working(folder: Path, stage: str) -> None:
-    write_json(folder, "status.json", {"stage": stage, "state": "working", "items": [], "requested_at": time.time()})
+def completed_samples(folder: Path, kind: str) -> list[dict[str, Any]]:
+    """Recent completed runs of the same kind, with their original timestamps and reel IDs."""
+    samples = []
+    for candidate in folder.parent.iterdir():
+        if not REEL_ID_PATTERN.fullmatch(candidate.name) or not candidate.is_dir():
+            continue
+        timing = read_json(candidate, "timing.json") or {}
+        samples.extend(
+            {**run, "reel_id": candidate.name} for run in timing.get("completed", []) if run["kind"] == kind
+        )
+    return sorted(samples, key=lambda run: run["finished_at"], reverse=True)[:ESTIMATE_SAMPLE_LIMIT]
+
+
+def save_completed_timing(folder: Path) -> None:
+    """Capture a finished stage before its status gets replaced by the next request."""
+    with REEL_LOCK:
+        timing = read_json(folder, "timing.json") or {}
+        active = timing.get("active")
+        if not active:
+            return
+        status = read_json(folder, "status.json") or {}
+        if status.get("state") != "done" or status.get("stage") != active["stage"]:
+            return
+        # The agent writes this file when work finishes, even if the creator isn't watching.
+        finished_at = (folder / "status.json").stat().st_mtime
+        if finished_at <= active["started_at"]:
+            return
+        sample = {key: active[key] for key in ("stage", "kind", "started_at")}
+        sample["finished_at"] = finished_at
+        write_json(folder, "timing.json", {"completed": [*timing.get("completed", []), sample]})
+
+
+def mark_working(folder: Path, stage: str, *, kind: str | None = None) -> None:
+    save_completed_timing(folder)
+    timing = read_json(folder, "timing.json") or {}
+    active = timing.get("active") or {}
+    # A manual retry uses the same kind of work as the request it replaces.
+    kind = kind or (active.get("kind") if active.get("stage") == stage else None) or stage
+    requested_at = time.time()
+    timing["active"] = {
+        "stage": stage, "kind": kind, "started_at": requested_at, "samples": completed_samples(folder, kind),
+    }
+    write_json(folder, "timing.json", timing)
+    write_json(folder, "status.json", {"stage": stage, "state": "working", "items": [], "requested_at": requested_at})
 
 
 def create_reel(data_dir: Path, app: dict[str, str], start_agent: Callable[[Path, str], str]) -> str:
@@ -205,7 +259,9 @@ def create_reel(data_dir: Path, app: dict[str, str], start_agent: Callable[[Path
     return reel_id
 
 
-def advance(data_dir: Path, reel_id: str, stage: str, inputs: dict[str, Any], send: Callable[[str, str], None]) -> None:
+def advance(
+    data_dir: Path, reel_id: str, stage: str, inputs: dict[str, Any], send: Callable[[str, str], None], *, recut: bool = False,
+) -> None:
     """Write the creator's inputs for a stage and ask the reel agent to do it."""
     with REEL_LOCK:
         if stage not in STAGE_OUTPUTS or stage == "research":
@@ -224,6 +280,15 @@ def advance(data_dir: Path, reel_id: str, stage: str, inputs: dict[str, Any], se
         status = read_json(folder, "status.json") or {}
         if status.get("state") == "working":
             raise ReelError("Studio is still working on the last step. Wait for it to finish.")
+        if recut and stage != "edit":
+            raise ReelError("A new cut starts from the filming screen.")
+        saved = (folder / "reel.mp4").is_file()
+        revised_script = (
+            stage == "footage" and status.get("stage") == "script" and status.get("state") == "done"
+            and bool((read_json(folder, "change.json") or {}).get("text"))
+        )
+        if saved and not (recut or "change" in inputs or revised_script):
+            raise ReelError("This reel already has a saved video. Reopen it to keep watching or ask for a change.")
         choice = {**(read_json(folder, "choice.json") or {}), **inputs.get("choice", {})}
         if stage == "edit" and choice.get("take") not in {take["name"] for take in list_takes(folder)}:
             raise ReelError("Film a take first.")
@@ -234,8 +299,8 @@ def advance(data_dir: Path, reel_id: str, stage: str, inputs: dict[str, Any], se
             (folder / "change.json").unlink(missing_ok=True)
         if stage == "edit":
             # Which cut this is, for the "Version" label and so browsers fetch the new video.
-            write_json(folder, "state.json", {**state, "cuts": int(state.get("cuts", 0)) + 1})
-        mark_working(folder, stage)
+            write_json(folder, "state.json", {**state, "cuts": int(state.get("cuts", 0)) + 1, "cut_take": choice["take"]})
+        mark_working(folder, stage, kind=f"{stage}-change" if "change" in inputs else stage)
         send(state["chat_id"], stage_message(folder, stage))
 
 

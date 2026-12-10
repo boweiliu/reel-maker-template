@@ -3,15 +3,17 @@ phone page, and the waiting screen's stall messages. The chat app is faked; noth
 
 import io
 import re
+import shutil
 import time
 from collections.abc import Iterator
 from pathlib import Path
+from threading import Event
 from typing import Any
 
 import pytest
-from playwright.sync_api import Browser, Dialog, FilePayload, Page, expect
+from playwright.sync_api import Browser, Dialog, FilePayload, FrameLocator, Page, expect
 
-from reel_maker import reels
+from reel_maker import reels, runner
 from reel_maker.fake_chat import FakeChat, StandInAgent, wait_until, write_reel
 
 pytestmark = [pytest.mark.browser, pytest.mark.timeout(240, func_only=False)]
@@ -109,7 +111,8 @@ def test_every_step_of_the_example_run_can_be_reached_from_the_step_list(server:
     expect(page.locator("#clips video").first).to_have_attribute("src", "/_media/deck-list-reel/shots/2-first-prompt.mp4")
     expect(page.locator("#privacy-list li")).to_have_count(2)
     page.locator("#stepper button").nth(5).click()
-    expect(page.locator("#qr")).to_have_attribute("src", re.compile(r"^/qr\.svg\?data=.*phone%3Fexample%3D1$"))
+    expect(page.locator("#phone-link")).to_have_attribute("href", "/phone?example=1")
+    expect(page.locator("#qr-card")).to_be_hidden()
     expect(page.locator("#desk-takes .take-row.got")).to_have_count(2)
     expect(page.locator("#desk-takes .chosen")).to_contain_text("Take 2")
     page.locator("#stepper button").nth(6).click()
@@ -175,6 +178,13 @@ def test_a_real_reel_goes_through_every_screen_with_a_stand_in_agent(
     server: str, page: Page, agent: StandInAgent, fake_chat: FakeChat, isolated_app: Path
 ) -> None:
     fake_chat.inventory = [{"name": "chat", "share_url": "https://chat.example.test/"}]
+    release_research = Event()
+
+    def respond_after_pending_screen(text: str) -> None:
+        if release_research.wait(timeout=20):
+            agent.respond(text)
+
+    fake_chat.on_message = respond_after_pending_screen
     page.goto(f"{server}/")
     expect(page.locator("#welcome")).to_be_visible()
     expect(page.locator("#layout")).to_be_hidden()
@@ -187,15 +197,19 @@ def test_a_real_reel_goes_through_every_screen_with_a_stand_in_agent(
     expect(page.locator("#next")).to_be_disabled()
     page.locator("#app-grid .app-tile").click()
     expect(page.locator("#next")).to_be_enabled()
-    page.locator("#next").click()
-    expect(page.locator("#pending-title")).to_have_text("Studio is reading up on Deck List")
-    expect(page.locator("#stepper button.current")).to_have_text(re.compile("Answer a few questions"))
-    expect(page.locator("#stepper button.current")).to_be_disabled()
-    expect(page.locator("#stepper button").nth(0)).to_contain_text("\u2713")
-    expect(page.locator("#stepper button").nth(2)).to_be_disabled()
-    reel_id = page.url.split("reel=")[1]
-    assert re.fullmatch(r"[a-z0-9]{12}", reel_id)
-    expect(page.locator("#pending-chat")).to_have_attribute("href", "https://chat.example.test/?chat=chat-1")
+    try:
+        page.locator("#next").click()
+        expect(page.locator("#pending-title")).to_have_text("Studio is reading up on Deck List")
+        expect(page.locator("#stepper button.current")).to_have_text(re.compile("Answer a few questions"))
+        expect(page.locator("#stepper button.current")).to_be_disabled()
+        expect(page.locator("#stepper button").nth(0)).to_contain_text("\u2713")
+        expect(page.locator("#stepper button").nth(2)).to_be_disabled()
+        reel_id = page.url.split("reel=")[1]
+        assert re.fullmatch(r"[a-z0-9]{12}", reel_id)
+        expect(page.locator("#pending-chat")).to_have_attribute("href", "https://chat.example.test/?chat=chat-1")
+        expect(page.locator("#pending-estimate")).to_have_text("Time estimate available after this step has run once.")
+    finally:
+        release_research.set()
 
     # 2. The interview, with Studio's guesses.
     expect(visible_step(page, "interview")).to_be_visible(timeout=STUDIO_WAIT)
@@ -247,18 +261,19 @@ def test_a_real_reel_goes_through_every_screen_with_a_stand_in_agent(
     assert page.request.get(f"{server}/api/reels/{reel_id}/files/footage/clip-1.mp4").status == 200
     page.locator("#next").click()
 
-    # 6. Film the take: the phone page sends it, this screen notices.
+    # 6. Film with the desktop recorder and the browser's synthetic webcam and microphone.
     expect(visible_step(page, "film")).to_be_visible()
     expect(page.locator("#next")).to_have_text("Edit my reel")
     expect(page.locator("#next")).to_be_disabled()
     expect(page.locator("#desk-takes .take-row.waiting")).to_be_visible()
-    expect(page.locator("#phone-url")).to_have_text(f"{server}/phone?reel={reel_id}")
-    expect(page.locator("#qr")).to_have_attribute("src", re.compile("^/qr.svg"))
-    phone_page = page.context.new_page()
-    phone_page.goto(f"{server}/phone?reel={reel_id}")
+    expect(page.locator("#phone-sharing-unavailable")).to_be_visible()
+    with page.expect_popup() as popup:
+        page.get_by_role("link", name="Record on this device").click()
+    phone_page = popup.value
+    expect(phone_page).to_have_url(f"{server}/phone?reel={reel_id}")
     expect(phone_page.locator("#prompter p")).to_have_count(4)
-    phone_page.locator("#record-input").set_input_files(TAKE)
-    expect(phone_page.locator("#phone-takes .phone-take")).to_have_count(1)
+    record_with_camera(phone_page)
+    take_name = uploaded_video_name(phone_page)
     phone_page.close()
     expect(page.locator("#desk-takes .take-row.got")).to_have_count(1, timeout=10_000)
     expect(page.locator("#desk-takes .chosen")).to_contain_text("Using this one")
@@ -272,7 +287,7 @@ def test_a_real_reel_goes_through_every_screen_with_a_stand_in_agent(
     expect(page.locator("#final-video")).to_have_attribute("src", f"/api/reels/{reel_id}/files/reel.mp4?v=1")
     expect(page.locator("#reel-checks li")).to_have_text("Every word kept")
     expect(page.locator("#reel-notes li")).to_have_text("Watch it with sound on.")
-    expect(page.locator("#desk-share textarea")).to_have_value("Cut from take-1.mp4")
+    expect(page.locator("#desk-share textarea")).to_have_value(f"Cut from {take_name}")
     expect(page.locator('#desk-share a[data-role="save"]')).to_have_attribute("download", "deck-list-reel.mp4")
     assert page.request.get(f"{server}/api/reels/{reel_id}/files/reel.mp4?v=1").body() == b"not really a reel"
     page.locator("#edit-ask").fill("quieter music")
@@ -281,7 +296,7 @@ def test_a_real_reel_goes_through_every_screen_with_a_stand_in_agent(
     expect(visible_step(page, "edit")).to_be_visible(timeout=STUDIO_WAIT)
     expect(page.locator("#edit-version")).to_have_text("Version 2")
     expect(page.locator("#final-video")).to_have_attribute("src", f"/api/reels/{reel_id}/files/reel.mp4?v=2")
-    expect(page.locator("#desk-share textarea")).to_have_value("Cut from take-1.mp4 with: quieter music")
+    expect(page.locator("#desk-share textarea")).to_have_value(f"Cut from {take_name} with: quieter music")
 
     assert agent.handled == ["research", "story", "script", "script", "footage", "edit", "edit"]
 
@@ -301,8 +316,9 @@ def test_a_chat_that_refuses_to_start_shows_a_message_and_lets_the_creator_try_a
     page.goto(f"{server}/")
     page.locator("#start-own").click()
     page.locator("#app-grid .app-tile").click()
-    page.locator("#next").click()
-    assert wait_until(lambda: dialogs) and "couldn't start a chat" in dialogs[0]
+    with page.expect_event("dialog") as notice:
+        page.locator("#next").click()
+    assert "couldn't start a chat" in notice.value.message
     dialogs.clear()
     expect(visible_step(page, "app")).to_be_visible()
     expect(page.locator("#next")).to_be_enabled()
@@ -313,6 +329,113 @@ def test_a_reel_id_that_does_not_exist_falls_back_to_the_welcome_screen(server: 
     page.goto(f"{server}/?reel=abcdefabcdef")
     expect(page.locator("#welcome")).to_be_visible()
     assert page.url.endswith("/")
+
+
+def test_reviewing_previous_screens_preserves_the_saved_cut(
+    server: str, page: Page, isolated_app: Path, fake_chat: FakeChat,
+) -> None:
+    folder = seed_reel(
+        isolated_app, stage="edit", script=SCRIPT, footage={"clips": [], "privacy": []},
+        reel={"caption": "The original saved cut"},
+    )
+    (folder / "reel.mp4").write_bytes(b"original cut")
+    reels.save_take(isolated_app, REEL, "video/mp4", io.BytesIO(b"take"))
+    page.goto(f"{server}/?reel={REEL}")
+    expect(visible_step(page, "edit")).to_be_visible()
+    page.get_by_role("button", name="Back", exact=True).click()
+    expect(visible_step(page, "film")).to_be_visible()
+    page.locator("#next").click()
+    expect(visible_step(page, "edit")).to_be_visible()
+
+    page.get_by_role("button", name=re.compile("See your script")).click()
+    page.get_by_role("button", name="See saved footage").click()
+    expect(visible_step(page, "footage")).to_be_visible()
+    page.get_by_role("button", name="Watch saved reel").click()
+    expect(page.locator("#desk-share textarea")).to_have_value("The original saved cut")
+    assert (folder / "reel.mp4").read_bytes() == b"original cut"
+    assert fake_chat.messages == []
+
+    # Older versions could leave a previous stage as the latest status even with a cut still on disk.
+    reels.write_json(folder, "status.json", {"stage": "footage", "state": "done"})
+    page.get_by_role("link", name="Your reels").click()
+    saved = page.locator("#welcome-reel-list a")
+    expect(saved).to_contain_text("Has video")
+    saved.click()
+    expect(visible_step(page, "edit")).to_be_visible()
+    expect(page.locator("#desk-share textarea")).to_have_value("The original saved cut")
+
+    page.get_by_role("link", name="See an example run").click()
+    page.get_by_role("link", name="Back to your reel").click()
+    expect(visible_step(page, "edit")).to_be_visible()
+    expect(page.locator("#desk-share textarea")).to_have_value("The original saved cut")
+    assert fake_chat.messages == []
+
+    (folder / "reel.json").unlink()
+    page.reload()
+    expect(visible_step(page, "edit")).to_be_visible()
+    expect(page.locator("#final-video")).to_have_attribute("src", f"/api/reels/{REEL}/files/reel.mp4?v=1")
+
+
+def test_example_returns_to_the_same_interview_and_keeps_unsubmitted_answers(
+    server: str, page: Page, isolated_app: Path, fake_chat: FakeChat,
+) -> None:
+    seed_reel(isolated_app, stage="research", interview={"questions": [
+        {"q": "What is it for?", "guess": "Tracking decks."},
+        {"q": "What surprised you?", "guess": "Finding a card."},
+    ]})
+    page.goto(f"{server}/?reel={REEL}")
+    page.locator("#answer").fill("My first draft")
+    page.get_by_role("button", name="Next question").click()
+    page.locator("#answer").fill("My second draft")
+    page.get_by_role("link", name="See an example run").click()
+    expect(page.locator("#example-banner")).to_be_visible()
+    page.get_by_role("link", name="Back to your reel").click()
+    expect(page).to_have_url(f"{server}/?reel={REEL}")
+    expect(page.locator("#q-count")).to_have_text("Question 2 of 2")
+    expect(page.locator("#answer")).to_have_value("My second draft")
+    page.get_by_role("button", name="Previous question").click()
+    expect(page.locator("#answer")).to_have_value("My first draft")
+    assert fake_chat.messages == []
+
+
+def test_temporary_load_failure_keeps_the_reel_link_and_allows_retry(
+    server: str, page: Page, isolated_app: Path,
+) -> None:
+    folder = seed_reel(isolated_app, stage="edit", reel={"caption": "Still here"})
+    (folder / "reel.mp4").write_bytes(b"saved cut")
+    page.route(f"**/api/reels/{REEL}", lambda route: route.fulfill(status=503, body="Unavailable"), times=1)
+    page.goto(f"{server}/?reel={REEL}")
+    expect(page.locator("#resume-message")).to_contain_text("Couldn’t open this reel")
+    expect(page).to_have_url(f"{server}/?reel={REEL}")
+    page.get_by_role("button", name="Try again").click()
+    expect(visible_step(page, "edit")).to_be_visible()
+    expect(page.locator("#desk-share textarea")).to_have_value("Still here")
+
+
+def test_pending_step_shows_a_measured_estimate_and_opens_the_registered_chat(
+    server: str, page: Page, isolated_app: Path, fake_chat: FakeChat,
+) -> None:
+    fake_chat.inventory = [{"name": "chat", "label": "chat-actual"}]
+    previous_id = "abcdef654321"
+    previous = seed_reel(isolated_app, stage="footage", reel_id=previous_id)
+    finished_at = time.time() - 1800
+    reels.write_json(previous, "timing.json", {"completed": [{
+        "stage": "footage", "kind": "footage", "started_at": finished_at - 600, "finished_at": finished_at,
+    }]})
+    folder = seed_reel(isolated_app, stage="footage", state="working")
+    reels.mark_working(folder, "footage")
+    app_address = server.replace("127.0.0.1", "reel-maker-unrelated.agent-test.localhost")
+    chat_address = server.replace("127.0.0.1", "chat-actual.agent-test.localhost") + "/?chat=chat-1"
+    page.context.route(chat_address, lambda route: route.fulfill(status=200, content_type="text/html", body="Working chat"))
+    page.goto(f"{app_address}/?reel={REEL}")
+    expect(page.locator("#pending-estimate")).to_have_text("About 10 min for this step.")
+    page.get_by_text("Past runs", exact=True).click()
+    expect(page.locator("#pending-samples a")).to_have_attribute("href", f"/?reel={previous_id}")
+    expect(page.locator("#pending-samples li")).to_contain_text("10 min")
+    with page.expect_popup() as popup:
+        page.get_by_role("link", name="Watch Studio work in its chat").click()
+    expect(popup.value).to_have_url(chat_address)
+    expect(popup.value.locator("body")).to_have_text("Working chat")
 
 
 @pytest.mark.parametrize(
@@ -425,9 +548,150 @@ def test_the_waiting_screen_moves_on_by_itself_when_the_stage_finishes(server: s
 # ---- the phone page ----
 
 
+def record_with_camera(page: Page) -> None:
+    page.get_by_role("button", name="Turn on camera").click()
+    preview = page.locator("#camera-preview")
+    expect(preview).to_be_in_viewport()
+    expect(page.locator("#prompter p").first).to_be_in_viewport()
+    page.get_by_role("button", name="Record take").click()
+    expect(page.locator("#record-status")).to_have_text("Recording")
+    assert preview.evaluate("v => v.srcObject.getAudioTracks().length") == 1
+    page.wait_for_function(
+        """() => {
+            const preview = document.querySelector('#camera-preview');
+            window.recordedFrom ??= preview.currentTime;
+            return preview.currentTime - window.recordedFrom > 0.4;
+        }"""
+    )
+    expect(page.locator("#prompter p").first).to_be_in_viewport()
+    page.get_by_role("button", name="Stop recording").click()
+    expect(preview).to_be_hidden()
+    assert preview.evaluate("v => v.srcObject") is None
+
+
+def uploaded_video_name(page: Page) -> str:
+    video = page.locator(".phone-take.chosen video")
+    expect(video).to_have_count(1)
+    src = video.get_attribute("src")
+    assert src is not None
+    video.evaluate("v => v.play()")
+    page.wait_for_function("() => document.querySelector('.phone-take.chosen video').currentTime > 0.1")
+    return src.rsplit("/", 1)[-1]
+
+
+def test_phone_link_uses_shared_address_and_keeps_reel_id(
+    server: str, page: Page, isolated_app: Path, fake_chat: FakeChat,
+) -> None:
+    fake_chat.inventory = [{"name": "reel-maker", "share_url": "https://reel-maker.example.test/"}]
+    seed_reel(isolated_app, script=SCRIPT)
+    reels.save_take(isolated_app, REEL, "video/mp4", io.BytesIO(b"take"))
+    page.goto(f"{server}/?reel={REEL}")
+    expect(visible_step(page, "film")).to_be_visible()
+    expect(page.locator("#phone-url")).to_have_attribute("href", f"https://reel-maker.example.test/phone?reel={REEL}")
+    expect(page.locator("#qr")).to_have_attribute(
+        "src", f"/qr.svg?data=https%3A%2F%2Freel-maker.example.test%2Fphone%3Freel%3D{REEL}",
+    )
+
+
+def frame_in_workspace(server: str, page: Page, monkeypatch: pytest.MonkeyPatch) -> FrameLocator:
+    modules = Path(__file__).resolve().parents[4] / runner.SHELL_STATIC_MODULES_DIR
+    monkeypatch.setattr(runner, "SHELL_STATIC_MODULES_DIR", modules)
+    page.goto(server.replace("127.0.0.1", "localhost") + "/health")
+    page.evaluate("""(url) => {
+        window.addEventListener('message', (event) => {
+            if (event.data?.type === 'shell:location') window.gotLocation = true;
+            if (event.data?.type === 'shell:open-link') window.openedLink = event.data.url;
+        });
+        const app = document.createElement('iframe');
+        app.width = '1000';
+        app.height = '760';
+        app.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox');
+        app.src = url;
+        app.addEventListener('load', () => app.contentWindow.postMessage({
+            type: 'shell:handshake', app: 'reel-maker', windowId: 'w1', desktopId: 'd1',
+            clientId: 'c1', path: location.pathname,
+        }, '*'));
+        document.body.append(app);
+    }""", f"{server}/?reel={REEL}")
+    page.wait_for_function("() => window.gotLocation === true")
+    return page.frame_locator("iframe")
+
+
+def test_recorder_opens_outside_the_workspace_frame(
+    server: str, page: Page, isolated_app: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seed_reel(isolated_app, script=SCRIPT)
+    reels.save_take(isolated_app, REEL, "video/mp4", io.BytesIO(b"take"))
+    frame = frame_in_workspace(server, page, monkeypatch)
+    with page.expect_popup() as popup:
+        frame.get_by_role("link", name="Record on this device").click()
+    recorder_page = popup.value
+    expect(recorder_page).to_have_url(f"{server}/phone?reel={REEL}")
+    assert recorder_page.evaluate("window.top === window.self && window.opener === null")
+    expect(recorder_page.get_by_role("button", name="Turn on camera")).to_be_enabled()
+    recorder_page.close()
+
+
+def test_finished_video_plays_and_opens_its_exact_file_in_studio(
+    server: str, page: Page, isolated_app: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    folder = seed_reel(isolated_app, stage="edit", reel={"caption": "Made with Imbue Studio"})
+    target = folder / "reel.mp4"
+    shutil.copyfile(reels.STUDIO_END_CARD, target)
+    frame = frame_in_workspace(server, page, monkeypatch)
+    video = frame.locator("#final-video")
+    assert video.evaluate("""async (video) => {
+        video.muted = true;
+        await video.play();
+        return [video.videoWidth, video.videoHeight, video.duration];
+    }""") == [1080, 1920, 2]
+    expect(frame.get_by_role("link", name="Save the video")).to_be_hidden()
+    link = frame.get_by_role("link", name="Open in Files")
+    expect(link).to_have_attribute("href", target.as_uri())
+    link.click()
+    page.wait_for_function("(url) => window.openedLink === url", arg=target.as_uri())
+
+
+def test_phone_records_with_script_visible_and_can_retry_the_same_video(
+    server: str, phone: Page, isolated_app: Path,
+) -> None:
+    folder = seed_reel(isolated_app, script=SCRIPT)
+    phone.route("**/takes", lambda route: route.abort(), times=1)
+    phone.goto(f"{server}/phone?reel={REEL}")
+    expect(phone.locator("#prompter p").first).to_contain_text("First line to read.")
+    record_with_camera(phone)
+    expect(phone.locator("#upload-text")).to_have_text("Couldn't send that take.")
+    assert reels.list_takes(folder) == []
+    phone.get_by_role("button", name="Retry upload").click()
+    take = uploaded_video_name(phone)
+    assert reels.read_json(folder, "choice.json") == {"take": take}
+    assert (folder / "takes" / take).stat().st_size > 1000
+    phone.get_by_role("button", name="Turn on camera").click()
+    expect(phone.locator("#camera-preview")).to_be_in_viewport()
+    expect(phone.locator("#prompter p").first).to_be_in_viewport()
+    phone.get_by_role("button", name="Turn off camera").click()
+    expect(phone.locator("#camera-preview")).to_be_hidden()
+
+
+def test_camera_denial_keeps_script_and_file_upload_available(server: str, phone: Page, isolated_app: Path) -> None:
+    seed_reel(isolated_app, script=SCRIPT)
+    phone.add_init_script(
+        """navigator.mediaDevices.getUserMedia = () =>
+            Promise.reject(new DOMException('Denied', 'NotAllowedError'));"""
+    )
+    phone.goto(f"{server}/phone?reel={REEL}")
+    phone.get_by_role("button", name="Turn on camera").click()
+    expect(phone.locator("#record-status")).to_contain_text("Allow camera and microphone access")
+    expect(phone.locator("#prompter p").first).to_be_in_viewport()
+    with phone.expect_file_chooser() as picker:
+        phone.get_by_role("button", name="Upload a video").click()
+    picker.value.set_files(TAKE)
+    expect(phone.locator(".phone-take.chosen")).to_be_visible()
+
+
 def test_the_phone_page_without_a_reel_says_where_to_start(server: str, phone: Page) -> None:
     phone.goto(f"{server}/phone")
-    expect(phone.locator("#phone-message")).to_contain_text("QR code on your computer")
+    expect(phone.locator("#phone-message")).to_contain_text("Film your take")
     expect(phone.locator("#record-label")).to_be_hidden()
     phone.goto(f"{server}/phone?reel=abcdefabcdef")
     expect(phone.locator("#phone-message")).to_contain_text("couldn't be found")
@@ -440,7 +704,7 @@ def test_the_phone_page_waits_for_a_script_and_then_shows_it_in_order(server: st
     expect(phone.locator("#phone-message")).to_contain_text("hasn't written your script yet")
     expect(phone.locator("#phone-takes")).to_be_hidden()
     expect(phone.locator("#phone-ready")).to_be_hidden()
-    expect(phone.locator("#record-text")).to_have_text("Record your take")
+    expect(phone.locator("#record-text")).to_have_text("Turn on camera")
     seed_reel(isolated_app, stage="script", script=SCRIPT)
     phone.goto(f"{server}/phone?reel={REEL}")
     expect(phone.locator("#prompter p")).to_have_text(["1First line to read.", "2Second line to read."])
@@ -475,7 +739,7 @@ def test_a_take_is_sent_with_progress_and_listed_as_the_one_in_use(server: str, 
     assert phone.evaluate("window.__progress.at(-1)") == 100
     expect(phone.locator(".phone-take .badge")).to_have_text("Using this one")
     expect(phone.locator(".phone-take .sent")).to_have_text("Sent to Studio")
-    expect(phone.locator("#record-text")).to_have_text("Record another take")
+    expect(phone.locator("#record-text")).to_have_text("Turn on camera")
     expect(phone.locator(".phone-take video")).to_have_attribute("src", f"/api/reels/{REEL}/files/takes/take-1.mov")
     stored = reels.reels_dir(isolated_app) / REEL / "takes" / "take-1.mov"
     assert stored.stat().st_size == 6 * 1024 * 1024
@@ -486,12 +750,12 @@ def test_a_take_that_cannot_be_sent_says_so_and_nothing_is_kept(server: str, pho
     seed_reel(isolated_app, stage="script", script=SCRIPT)
     phone.goto(f"{server}/phone?reel={REEL}")
     phone.locator("#record-input").set_input_files(EMPTY_TAKE)
-    expect(phone.locator("#upload-text")).to_have_text("Couldn't send that take. Check your connection and record it again.")
+    expect(phone.locator("#upload-text")).to_have_text("Couldn't send that take.")
     expect(phone.locator("#phone-takes")).to_be_hidden()
     assert reels.list_takes(reels.reels_dir(isolated_app) / REEL) == []
     phone.route("**/takes", lambda route: route.abort())
     phone.locator("#record-input").set_input_files(TAKE)
-    expect(phone.locator("#upload-text")).to_have_text("Couldn't send that take. Check your connection and record it again.")
+    expect(phone.locator("#upload-text")).to_have_text("Couldn't send that take.")
     assert reels.list_takes(reels.reels_dir(isolated_app) / REEL) == []
 
 
@@ -548,6 +812,84 @@ def test_a_reel_that_is_already_finished_shows_straight_away_and_a_new_cut_repla
     reels.write_json(folder, "state.json", {**state, "cuts": 2})
     write_reel(folder, reel={"caption": "Two", "checks": []})
     expect(phone.locator("#ready-video")).to_have_attribute("src", f"/api/reels/{REEL}/files/reel.mp4?v=2", timeout=10_000)
+
+
+def test_share_sheet_gets_the_mp4_and_current_caption_only_after_a_fresh_click(
+    server: str, phone: Page, isolated_app: Path,
+) -> None:
+    folder = seed_reel(isolated_app, stage="edit", reel={"caption": "Original caption"})
+    sample = b"video for the share sheet"
+    (folder / "reel.mp4").write_bytes(sample)
+    phone.add_init_script("""(() => {
+        window.handoffs = [];
+        Object.defineProperty(navigator, 'canShare', {value: ({files}) => files[0]?.type === 'video/mp4'});
+        Object.defineProperty(navigator, 'share', {value: async ({files, text}) => {
+            const active = navigator.userActivation.isActive;
+            const file = files[0];
+            window.handoffs.push({active, text, name: file.name, type: file.type, bytes: await file.text()});
+        }});
+    })();""")
+    fetches = 0
+
+    def fail_first_fetch(route: Any) -> None:
+        nonlocal fetches
+        if route.request.resource_type == "fetch":
+            fetches += 1
+            if fetches == 1:
+                # An expired sign-in can return HTML rather than the video.
+                route.fulfill(status=200, content_type="text/html", body="Sign in")
+                return
+        route.continue_()
+
+    phone.route("**/files/reel.mp4?*", fail_first_fetch)
+    phone.goto(f"{server}/phone?reel={REEL}")
+    prepare = phone.get_by_role("button", name="Prepare to share")
+    prepare.click()
+    expect(phone.get_by_role("status").filter(has_text="Couldn’t get the video")).to_be_visible()
+    expect(prepare).to_be_enabled()
+    prepare.click()
+    share = phone.get_by_role("button", name="Share video", exact=True)
+    expect(share).to_be_enabled()
+    assert phone.evaluate("window.handoffs") == []
+
+    phone.get_by_role("textbox", name="Caption").fill("My edited caption")
+    share.click()
+    expect(phone.get_by_role("status").filter(has_text="Video handed to your device")).to_be_visible()
+    assert phone.evaluate("window.handoffs") == [{
+        "active": True, "text": "My edited caption", "name": "deck-list-reel.mp4",
+        "type": "video/mp4", "bytes": sample.decode(),
+    }]
+
+
+def test_a_platform_link_opens_the_site_without_sending_the_video_or_caption(
+    server: str, page: Page, isolated_app: Path,
+) -> None:
+    folder = seed_reel(isolated_app, stage="edit", reel={"caption": "Keep this caption in Reel Maker"})
+    (folder / "reel.mp4").write_bytes(b"manual upload")
+    target = "https://www.linkedin.com/feed/"
+    page.context.route(target, lambda route: route.fulfill(status=200, content_type="text/html", body="LinkedIn"))
+    page.goto(f"{server}/?reel={REEL}")
+
+    expect(page.get_by_text("Upload manually", exact=True)).to_be_visible()
+    with page.expect_popup() as popup:
+        page.get_by_role("link", name="Open LinkedIn").click()
+    expect(popup.value).to_have_url(target)
+    expect(page.get_by_role("textbox", name="Caption")).to_have_value("Keep this caption in Reel Maker")
+    expect(page.get_by_role("link", name="Save the video")).to_be_visible()
+
+
+def test_framed_reel_can_open_for_sharing_in_a_regular_tab(
+    server: str, page: Page, isolated_app: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    folder = seed_reel(isolated_app, stage="edit", reel={"caption": "Ready to share"})
+    (folder / "reel.mp4").write_bytes(b"manual upload")
+    page.add_init_script("Object.defineProperty(navigator, 'canShare', {value: () => false});")
+    frame = frame_in_workspace(server, page, monkeypatch)
+    with page.expect_popup() as popup:
+        frame.get_by_role("link", name="Share in browser").click()
+    expect(popup.value).to_have_url(f"{server}/phone?reel={REEL}")
+    expect(popup.value.locator("#phone-share").get_by_role("textbox", name="Caption")).to_have_value("Ready to share")
+    expect(popup.value.get_by_role("link", name="Share in browser")).to_be_hidden()
 
 
 def test_a_caption_with_markup_in_it_is_shown_as_text_not_run(server: str, page: Page, isolated_app: Path) -> None:

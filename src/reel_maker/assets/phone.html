@@ -13,7 +13,7 @@
   <details class="phone-tips">
     <summary>How to film it</summary>
     <ol>
-      <li>Phone upright, at eye level, facing a window.</li>
+      <li>Put your camera at eye level and face a window.</li>
       <li>Wait a second, read straight to camera, wait a second.</li>
       <li>Stumbled? Keep going. Studio cuts the pauses.</li>
     </ol>
@@ -30,20 +30,29 @@
   <div class="share" id="phone-share"></div>
 </section>
 
+<p class="phone-message" id="phone-message" role="status" hidden></p>
+<div class="record-stage">
+  <video id="camera-preview" aria-label="Camera preview" autoplay muted playsinline hidden></video>
+  <main class="prompter" id="prompter" aria-label="Script" tabindex="0"></main>
+</div>
+
 <section class="phone-takes" id="phone-takes" hidden>
   <h2>Your takes</h2>
   <div id="take-list"></div>
 </section>
 
-<p class="phone-message" id="phone-message" hidden></p>
-<main class="prompter" id="prompter"></main>
-
-<footer class="record-bar">
-  <label class="record-button" id="record-label">
-    <input type="file" accept="video/*" capture="user" id="record-input">
-    <span class="rec-dot"></span><span id="record-text">Record your take</span>
-  </label>
-  <div class="upload-progress" id="upload-progress" hidden><i id="upload-bar"></i><span id="upload-text"></span></div>
+<footer class="record-bar" id="record-controls" hidden>
+  <div class="record-actions">
+    <button type="button" class="record-button" id="record-label" disabled>
+      <span class="rec-dot" aria-hidden="true"></span><span id="record-text">Turn on camera</span>
+    </button>
+    <button type="button" class="ghost small" id="camera-cancel" hidden>Turn off camera</button>
+    <button type="button" class="ghost small" id="upload-button">Upload a video</button>
+    <input type="file" accept="video/*" id="record-input" hidden>
+  </div>
+  <p class="record-status" id="record-status" role="status" hidden></p>
+  <div class="upload-progress" id="upload-progress" role="status" hidden><i id="upload-bar"></i><span id="upload-text"></span></div>
+  <button type="button" class="ghost small" id="retry-upload" hidden>Retry upload</button>
 </footer>
 <script src="/_assets/share.js"></script>
 <script src="/_assets/phone.js"></script>

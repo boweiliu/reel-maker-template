@@ -18,7 +18,8 @@ input travel the whole way round. No test creates a real Studio chat.
   record faked (idle, quiet, failed, gave up, waiting for memory, deleted chat, unreachable chat app).
 - `src/reel_maker/browser_test.py` (marked `browser`): the pages in the workspace's browser (Fortress), served by an
   in-process server on a free port: the example run, a real reel through every screen with the stand-in agent, the
-  phone page (script, upload with progress, choosing a take, the finished reel only once the edit is done) and the
+  recorder (desktop and phone layouts with synthetic camera and microphone, playback, retry, permission denial,
+  upload with progress, choosing a take, and the finished reel only once the edit is done) and the
   waiting screen's stall messages.
 - `test_reel_maker_ratchets.py`: code-safety ratchets and the type check over the app's own code (`skills/` is
   excluded: Lauren's reference scripts ship unchanged).
@@ -26,6 +27,6 @@ input travel the whole way round. No test creates a real Studio chat.
 Run only the browser tests with `-m browser`, or leave them out with `-m 'not browser'`. They launch one browser per
 test file and close it afterwards; the workspace is short of memory, so run one browser at a time.
 
-Not covered by a test: the share sheet on a real phone (`navigator.share` of a video file), a real phone camera
+Not covered by a test: a real phone's camera and sign-in, its share sheet (`navigator.share` of a video file), an
 upload over a mobile connection, the workspace's shared address for the QR code (`/api/inventory` is faked), and the
 real chat app (its create and message routes are what `fake_chat.py` imitates).

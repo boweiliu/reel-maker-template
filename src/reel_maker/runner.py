@@ -1,4 +1,4 @@
-"""Walks you through making a short vertical reel about an app you built in Studio: interview, script preview, filming your take on your phone, and the edit..
+"""Walks you through making a short vertical reel about an app you built in Studio.
 
 Services run from /home/user/workspace (the repo root). Conventions:
 
@@ -113,12 +113,15 @@ SHELL_PAGE_SCRIPT_BODY = """
   import { connectToShell } from "/_static/app_contract.js";
   import { installElementContextMenu } from "/_static/context_menu.js";
   let handshake = null;
+  const reportLocation = () => connection.location(location.pathname + location.search, document.title);
   const connection = connectToShell({
     onHandshake: (received) => {
       handshake = received;
-      connection.location(location.pathname + location.search, document.title);
+      document.body.dataset.studioShell = "true";
+      reportLocation();
     },
   });
+  window.addEventListener("reel-maker:location", reportLocation);
   installElementContextMenu({ connection, handshake: () => handshake });
 """
 SHELL_PAGE_SCRIPT = f'<script type="module">{SHELL_PAGE_SCRIPT_BODY}</script>'
@@ -185,13 +188,13 @@ class CreateReelRequest(FrozenModel):
 class ReelResponse(FrozenModel):
     """Everything about one reel: the app's record, Studio's outputs so far, the takes."""
 
-    reel: dict[str, Any] = Field(description="The reel's files by name (see docs/agent-contract.md), its takes and id")
+    reel: dict[str, Any] = Field(description="The reel's outputs, takes, ID, and local file link for the finished video")
 
 
 class ReelListResponse(FrozenModel):
     """The reels made in this workspace, newest first."""
 
-    reels: list[dict[str, Any]] = Field(description="Each reel's id, app, creation time and chat id")
+    reels: list[dict[str, Any]] = Field(description="Each reel's id, app, creation time, chat id and whether a video exists")
 
 
 class AdvanceRequest(FrozenModel):
@@ -201,6 +204,7 @@ class AdvanceRequest(FrozenModel):
     inputs: dict[str, Any] = Field(
         default_factory=dict, description="Files to write first, by name: answers, choice or change"
     )
+    recut: bool = Field(default=False, description="Explicitly ask for a new edit using the selected take")
 
 
 class ChooseTakeRequest(FrozenModel):
@@ -210,7 +214,7 @@ class ChooseTakeRequest(FrozenModel):
 
 
 class TakeResponse(FrozenModel):
-    """A take stored from the phone."""
+    """A take recorded or uploaded by the creator."""
 
     name: str = Field(description="The take's file name")
     number: int = Field(description="Which take this is, counting from 1")
@@ -228,7 +232,7 @@ ROUTE_TABLE: RouteTable = {
     ("POST", "/api/reels/{reel_id}/choose-take"): RouteModels(request_model=ChooseTakeRequest, response_model=ReelResponse),
     ("GET", "/api/reels/{reel_id}/files/{name}"): SchemalessRoute(reason="a video from the reel: footage, a take or the reel"),
     ("GET", "/"): SchemalessRoute(reason="the app's page"),
-    ("GET", "/phone"): SchemalessRoute(reason="the phone page: the script and the record button"),
+    ("GET", "/phone"): SchemalessRoute(reason="the recorder: script, camera and takes"),
     ("GET", "/_assets/{basename}"): SchemalessRoute(reason="a script or style the pages load"),
     ("GET", "/icon.svg"): SchemalessRoute(reason="the app's icon"),
     ("GET", "/qr.svg"): SchemalessRoute(reason="a QR code image"),
@@ -242,7 +246,7 @@ app = Flask("reel_maker", static_folder=None)
 # The app describes its own API: an OpenAPI document of every route below, served at the
 # manifest's api_schema_path.
 register_api_schema_route(
-    app, DEFAULT_API_SCHEMA_PATH, title='Reel maker', description='Walks you through making a short vertical reel about an app you built in Studio: interview, script preview, filming your take on your phone, and the edit.', route_table=ROUTE_TABLE
+    app, DEFAULT_API_SCHEMA_PATH, title='Reel maker', description='Walks you through making a short vertical reel about an app you built in Studio: interview, script preview, filming on your phone or webcam, and the edit.', route_table=ROUTE_TABLE
 )
 
 
@@ -254,7 +258,9 @@ def add_content_security_policy(response: Response) -> Response:
 
 
 # When the shell was last asked (0 for never) and what it answered.
-_public_address_cache: dict[str, float | str | None] = {"asked_at": 0.0, "address": None, "chat_address": None}
+_public_address_cache: dict[str, float | str | None] = {
+    "asked_at": 0.0, "address": None, "chat_address": None, "chat_label": None,
+}
 
 
 def public_address() -> str | None:
@@ -276,9 +282,9 @@ def public_address() -> str | None:
     found = next((entry.get("share_url") for entry in entries if entry.get("name") == APP_NAME), None)
     _public_address_cache["asked_at"] = time.monotonic()
     _public_address_cache["address"] = found
-    _public_address_cache["chat_address"] = next(
-        (entry.get("share_url") for entry in entries if entry.get("name") == "chat"), None
-    )
+    chat = next((entry for entry in entries if entry.get("name") == "chat"), {})
+    _public_address_cache["chat_address"] = chat.get("share_url")
+    _public_address_cache["chat_label"] = chat.get("label")
     return found
 
 
@@ -286,7 +292,10 @@ def render_page(basename: str) -> Response:
     page = (ASSETS_DIR / basename).read_text().replace("__SHELL_PAGE_SCRIPT__", SHELL_PAGE_SCRIPT)
     address = html.escape(public_address() or "", quote=True)
     chat_address = html.escape(str(_public_address_cache["chat_address"] or ""), quote=True)
-    page = page.replace("<body ", f'<body data-public-address="{address}" data-chat-address="{chat_address}" ', 1)
+    chat_label = html.escape(str(_public_address_cache["chat_label"] or ""), quote=True)
+    page = page.replace(
+        "<body ", f'<body data-public-address="{address}" data-chat-address="{chat_address}" data-chat-label="{chat_label}" ', 1
+    )
     return Response(page, mimetype="text/html")
 
 
@@ -298,7 +307,7 @@ def index() -> Response:
 
 @app.route("/phone")
 def phone() -> Response:
-    """The phone page: the script to read and a big button that opens the phone's camera."""
+    """The recorder: read the script while you film or upload a take."""
     return render_page("phone.html")
 
 
@@ -409,7 +418,7 @@ def advance_reel(reel_id: str) -> Response:
     """Save the creator's inputs for the next stage and ask Studio to do it."""
     body = parse_request_body(AdvanceRequest)
     try:
-        reels.advance(DATA_DIR, reel_id, body.stage, body.inputs, reels.send_through_chat_app)
+        reels.advance(DATA_DIR, reel_id, body.stage, body.inputs, reels.send_through_chat_app, recut=body.recut)
         return reel_answer(reel_id)
     except reels.ReelError as error:
         return error_response(str(error), 409)
@@ -417,7 +426,7 @@ def advance_reel(reel_id: str) -> Response:
 
 @app.route("/api/reels/<reel_id>/takes", methods=["POST"])
 def upload_take(reel_id: str) -> Response:
-    """Store a take recorded on the phone; the newest take is the one the reel is cut from until another is picked."""
+    """Store a take and select it for the edit until the creator picks another one."""
     # The body is the video itself, streamed to disk: a multipart form would be spooled through /tmp first.
     if not (request.mimetype or "").startswith("video/"):
         return error_response("Send the video itself as the body, with its video content type.", 400)

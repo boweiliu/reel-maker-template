@@ -10,20 +10,27 @@
 <header class="topbar">
   <div class="brand"><img src="/icon.svg" alt="" width="28" height="28"> Reel maker</div>
   <div class="project" id="project-name"></div>
+  <button class="ghost small" id="watch-saved" hidden>Watch saved reel</button>
+  <a class="subtle-link" id="your-reels" href="/" hidden>Your reels</a>
   <a class="subtle-link" id="example-link" href="/?example=1">See an example run</a>
 </header>
 <div class="example-banner" id="example-banner" hidden>
   <span><b>Example run:</b> Bowei's Deck List reel. Click through every step to see how it goes. Nothing here is saved.</span>
-  <a class="primary small" href="/">Start your own reel</a>
+  <a class="primary small" id="leave-example" href="/">Start your own reel</a>
 </div>
 
 <section class="welcome" id="welcome" hidden>
   <img src="/icon.svg" alt="" width="64" height="64">
   <h1>Make a reel about an app you built</h1>
-  <p class="lede">A 30-second vertical video: you talking to camera, the prompt you typed, your app doing its thing, captions and music. You answer a few questions and film one take on your phone. Studio does the rest.</p>
+  <p class="lede">A 30-second vertical video: you talking to camera, the prompt you typed, your app doing its thing, captions and music. You answer a few questions and film one take. Studio does the rest.</p>
+  <p class="note" id="resume-message" role="status" hidden></p>
+  <button class="ghost small" id="resume-retry" type="button" hidden>Try again</button>
   <div class="welcome-actions">
     <button class="primary" id="start-own">Start my reel</button>
     <a class="ghost" href="/?example=1">See an example run first</a>
+  </div>
+  <div class="past-reels" id="welcome-reels" hidden>
+    <div class="share-label">Your reels</div><div id="welcome-reel-list"></div>
   </div>
   <a class="subtle-link" href="/_media/deck-list-reel/deck-list-reel.mp4" target="_blank">Or just watch a finished reel</a>
 </section>
@@ -102,27 +109,26 @@
 
     <!-- 6. Film your take -->
     <section class="step" data-step="film" hidden>
-      <h1>Film your take on your phone</h1>
+      <h1>Film your take</h1>
+      <a class="primary recorder-link" id="phone-link" href="/phone" target="_blank" rel="noopener">Record on this device</a>
+      <p class="note" id="recorder-link-status" role="status" hidden></p>
       <div class="film-layout">
-        <div class="qr-card">
+        <div class="qr-card" id="qr-card" hidden>
           <img id="qr" alt="QR code for the phone page" width="240" height="240">
           <p>Point your phone's camera here.</p>
-          <a class="subtle-link" id="phone-link" href="/phone" target="_blank">Or open the phone page on this computer</a>
         </div>
-        <a class="primary on-phone" href="/phone">Open the recorder</a>
         <div class="film-side">
-          <p class="lede">Your phone shows the script and one big record button.</p>
-          <ol class="tips">
-            <li>Scan the code, or open this link on your phone:
-              <div class="phone-url"><a id="phone-url" href="/phone" target="_blank"></a><button class="ghost small" id="copy-phone-url">Copy link</button></div>
-            </li>
-            <li>Hold the phone upright at eye level, facing a window.</li>
-            <li>Wait a second, read the script straight to camera, wait a second.</li>
-            <li>Stumbled? Keep going. Studio cuts pauses and "um"s.</li>
-          </ol>
+          <p class="lede">Read your script on screen while you record.</p>
+          <div id="phone-sharing" hidden>
+            <p>Filming on your phone? Open this link in your regular browser and use the same browser next time.</p>
+            <div class="phone-url"><a id="phone-url" href="/phone" target="_blank" rel="noopener"></a><button class="ghost small" id="copy-phone-url">Copy link</button></div>
+            <p class="note" id="copy-phone-status" role="status" hidden></p>
+          </div>
+          <p class="note" id="phone-sharing-unavailable" hidden>To film on another device, turn on workspace sharing, then reload this page for the phone link.</p>
           <div class="takes" id="desk-takes">
             <div class="take-row waiting"><span class="dot"></span> Waiting for your take...</div>
           </div>
+          <button class="ghost small" id="recut-take" type="button" hidden>Edit with this take</button>
           <button class="ghost small" id="simulate-take">Pretend a take arrived (mock only)</button>
         </div>
       </div>
@@ -131,6 +137,7 @@
     <!-- 7. Edit -->
     <section class="step" data-step="edit" hidden>
       <h1>Your reel <span class="version" id="edit-version">Version 1</span></h1>
+      <p class="note" id="missing-final" hidden>No finished video file is available. You can still go back to your script and takes.</p>
       <div class="edit-layout">
         <video class="final" id="final-video" controls playsinline></video>
         <div>
@@ -142,7 +149,7 @@
             <input id="edit-ask" placeholder="Ask for a change, e.g. the music feels too busy">
             <button class="ghost" id="edit-ask-send">Ask Studio</button>
           </div>
-          <p class="note">Changes to music, captions, pacing or footage come back here. Changing what you say means a new take, so Studio sends you back to filming with the new script on your phone.</p>
+          <p class="note">Changes to music, captions, pacing or footage come back here. Changing what you say means a new take, so Studio sends you back to filming with the new script.</p>
         </div>
       </div>
     </section>
@@ -151,6 +158,11 @@
     <section class="step pending" data-step="pending" hidden>
       <div class="pending-mark" aria-hidden="true"><span></span><span></span><span></span></div>
       <h1 id="pending-title">Studio is working</h1>
+      <p class="note" id="pending-estimate" hidden></p>
+      <details class="note" id="pending-timing" hidden>
+        <summary>Past runs</summary>
+        <ul id="pending-samples"></ul>
+      </details>
       <p class="lede" id="pending-lede">Nothing for you to do right now. You can leave this window open or close it; Studio will let you know when it's ready.</p>
       <ol class="pending-list" id="pending-list"></ol>
       <p class="note pending-live" id="pending-live"></p>

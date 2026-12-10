@@ -4,10 +4,8 @@
   when the entry is unchanged), or `uv run --no-sync system/scripts/workspace_scripts/verify_app.py reel-maker --restart
   --marker "Make a reel" --refresh` to restart and refresh open windows.
 - **Logs:** `/var/log/supervisor/reel-maker-stderr.log` (requests, errors, content-policy blocks).
-- **Data:** none yet. The mock stores nothing; the example videos ship in `examples/`. Real state will live under
-  `data/.apps/reel-maker/` (`REEL_MAKER_DATA_DIR` overrides it).
-- **Stopped when unused:** `stop_when_no_windows = true`, so the shell stops it a minute after its last window closes
-  and starts it on the next request. A phone visit wakes it too.
+- **Data:** real reels live under `data/.apps/reel-maker/` (`REEL_MAKER_DATA_DIR` overrides it).
+- **Background work:** the app keeps running after the window closes so it can watch the reel chats.
 
 ## Stalled reels
 
@@ -24,6 +22,12 @@ record of what it stopped. It does this with no window open (`stop_when_no_windo
 | 3 repairs used up, or the chat deleted | Stops; the waiting screen offers "Try again" and the link to the chat |
 
 Everything it notices and does goes to the reel's `health.json` and shows on the waiting screen.
+
+## Time estimates
+
+The waiting screen uses the median of up to 10 recent completed runs of the same kind on this workspace. The app
+records the start and the agent's completion time in each reel's `timing.json`. A new stage shows elapsed time
+until it has a completed run to use. The estimate describes the usual total time for that stage.
 
 ## When something looks wrong
 

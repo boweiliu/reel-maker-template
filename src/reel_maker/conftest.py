@@ -90,7 +90,10 @@ def server(isolated_app: Path) -> Iterator[str]:
 def browser() -> Iterator[Browser]:
     # One browser per test module, closed afterwards: the workspace is short of memory.
     with sync_playwright() as playwright:
-        launched = playwright.chromium.launch(executable_path=FORTRESS_CHROMIUM_PATH)
+        launched = playwright.chromium.launch(
+            executable_path=FORTRESS_CHROMIUM_PATH,
+            args=["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"],
+        )
         yield launched
         launched.close()
 

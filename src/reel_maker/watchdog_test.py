@@ -57,6 +57,24 @@ IDLE = {"agent_id": CHAT, "is_busy": False, "activity_state": "IDLE"}
 BUSY = {"agent_id": CHAT, "is_busy": True, "activity_state": "TOOL_RUNNING"}
 
 
+def test_watchdog_records_a_finished_edit_once_without_a_page_open(tmp_path: Path) -> None:
+    folder = make_reel(tmp_path)
+    reels.mark_working(folder, "edit")
+    started_at = reels.read_json(folder, "status.json")["requested_at"]
+    reels.write_json(folder, "status.json", {"stage": "edit", "state": "done"})
+    finished_at = started_at + 600
+    os.utime(folder / "status.json", (finished_at, finished_at))
+
+    fakes = Fakes(IDLE)
+    watchdog.check_all(tmp_path, fakes.probes())
+    watchdog.check_all(tmp_path, fakes.probes())
+    assert fakes.sent == []
+    assert reels.read_json(folder, "timing.json") == {"completed": [{
+        "stage": "edit", "kind": "edit", "started_at": started_at,
+        "finished_at": pytest.approx(finished_at, abs=0.01, rel=0),
+    }]}
+
+
 def test_a_chat_that_stopped_mid_stage_is_asked_to_carry_on_after_the_grace(tmp_path: Path) -> None:
     folder = make_reel(tmp_path)
     fakes = Fakes(IDLE, sheds=2)

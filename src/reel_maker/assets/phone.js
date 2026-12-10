@@ -1,5 +1,4 @@
-// The phone page: the reel's script in large type, one big button that opens the phone's camera, every take sent to
-// the app as it is recorded, and the finished reel with save and share buttons. ?reel=<id> is a real reel;
+// The recorder keeps the script visible while filming on a phone or desktop. ?reel=<id> is a real reel;
 // ?example=1 shows the Deck List example.
 const params = new URLSearchParams(location.search);
 const EXAMPLE = params.has("example");
@@ -23,8 +22,23 @@ let reel = null;
 let shownReelVersion = null;
 let uploading = false;
 let takesShown = null;
+let scriptShown = null;
+let camera = null;
+let recorder = null;
+let cameraState = "off";
+let retryFile = null;
+const cameraUnavailable = !window.isSecureContext
+  ? "Recording needs a secure page. Use the shared link in your browser, or upload a video."
+  : window.top !== window.self
+    ? "Open the recorder in its own browser tab to use the camera."
+    : !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder !== "function"
+      ? "This browser can't record here. Open the link in your regular browser, or upload a video."
+      : "";
 
 function renderScript(lines) {
+  const signature = JSON.stringify(lines);
+  if (signature === scriptShown) return;
+  scriptShown = signature;
   $("prompter").innerHTML = lines.map((line, i) => `<p><span>${i + 1}</span>${escapeHtml(line)}</p>`).join("");
 }
 
@@ -51,13 +65,12 @@ function renderTakes() {
     });
     if (response.ok) { reel = (await response.json()).reel; renderTakes(); }
   }));
-  $("record-text").textContent = takes.length ? "Record another take" : "Record your take";
 }
 
-function showReady(videoUrl, fileName, caption) {
+function showReady(videoUrl, fileName, caption, filesUrl) {
   $("phone-ready").hidden = false;
   $("ready-video").src = videoUrl;
-  renderShare($("phone-share"), { videoUrl, fileName, caption });
+  renderShare($("phone-share"), { videoUrl, fileName, caption, filesUrl, sharePage: location.href });
 }
 
 function showMessage(text) {
@@ -65,9 +78,125 @@ function showMessage(text) {
   $("phone-message").textContent = text || "";
 }
 
-// Send a take straight to the reel's folder, with a progress bar: phone videos run to hundreds of megabytes.
+function showRecordStatus(text) {
+  $("record-status").hidden = !text;
+  $("record-status").textContent = text;
+}
+
+function updateRecorder() {
+  $("record-text").textContent = {
+    off: "Turn on camera", opening: "Opening camera…", ready: "Record take",
+    recording: "Stop recording", stopping: "Saving recording…",
+  }[cameraState];
+  $("record-label").disabled = EXAMPLE || Boolean(cameraUnavailable) || uploading ||
+    cameraState === "opening" || cameraState === "stopping";
+  $("camera-cancel").hidden = cameraState !== "ready";
+  $("upload-button").disabled = uploading || cameraState !== "off";
+  $("retry-upload").hidden = !retryFile || uploading || cameraState !== "off";
+}
+
+function releaseCamera() {
+  const active = recorder;
+  recorder = null;
+  if (active && active.state !== "inactive") active.stop();
+  camera?.getTracks().forEach((track) => track.stop());
+  camera = null;
+  $("camera-preview").srcObject = null;
+  $("camera-preview").hidden = true;
+  cameraState = "off";
+  updateRecorder();
+}
+
+async function openCamera() {
+  showRecordStatus("");
+  cameraState = "opening";
+  updateRecorder();
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: true,
+      video: { facingMode: "user", width: { ideal: 720 }, height: { ideal: 1280 }, aspectRatio: { ideal: 9 / 16 } },
+    });
+    if (cameraState !== "opening") {
+      stream.getTracks().forEach((track) => track.stop());
+      return;
+    }
+    camera = stream;
+    for (const track of camera.getTracks()) {
+      track.addEventListener("ended", () => {
+        if (camera !== stream) return;
+        releaseCamera();
+        showRecordStatus("The camera or microphone disconnected. Try again or upload a video.");
+      });
+    }
+    $("camera-preview").srcObject = camera;
+    $("camera-preview").hidden = false;
+    $("camera-preview").scrollIntoView({ block: "start" });
+    cameraState = "ready";
+    updateRecorder();
+    $("record-label").focus({ preventScroll: true });
+  } catch (error) {
+    if (cameraState !== "opening") return;
+    releaseCamera();
+    showRecordStatus(error.name === "NotAllowedError"
+      ? "Allow camera and microphone access in your browser, or upload a video."
+      : "Couldn't open the camera and microphone. Check they're available, or upload a video.");
+  }
+}
+
+function recordTake() {
+  try {
+    const mimeType = ["video/mp4", "video/webm;codecs=vp8,opus", "video/webm"]
+      .find((type) => MediaRecorder.isTypeSupported(type));
+    const active = new MediaRecorder(camera, { ...(mimeType && { mimeType }), videoBitsPerSecond: 2_500_000 });
+    const chunks = [];
+    active.ondataavailable = (event) => {
+      if (event.data.size) chunks.push(event.data);
+    };
+    active.onerror = () => {
+      if (recorder !== active) return;
+      releaseCamera();
+      showRecordStatus("Recording stopped unexpectedly. Try again or upload a video.");
+    };
+    active.onstop = () => {
+      if (recorder !== active) return;
+      const type = (chunks[0]?.type || active.mimeType).split(";")[0];
+      releaseCamera();
+      const take = new Blob(chunks, { type });
+      if (take.size) upload(take);
+      else showRecordStatus("No video was recorded. Try recording again.");
+    };
+    recorder = active;
+    active.start();
+    cameraState = "recording";
+    showRecordStatus("Recording");
+    $("prompter").scrollTop = 0;
+    updateRecorder();
+  } catch {
+    releaseCamera();
+    showRecordStatus("Couldn't start recording. Try again or upload a video.");
+  }
+}
+
+$("record-label").addEventListener("click", () => {
+  if (cameraState === "off") void openCamera();
+  else if (cameraState === "ready") recordTake();
+  else if (cameraState === "recording" && recorder?.state === "recording") {
+    cameraState = "stopping";
+    showRecordStatus("");
+    updateRecorder();
+    recorder.stop();
+  }
+});
+$("camera-cancel").addEventListener("click", releaseCamera);
+window.addEventListener("pagehide", releaseCamera);
+
+// Send the original video straight to the reel, with progress and a retry if the connection drops.
 function upload(file) {
+  if (uploading) return;
+  retryFile = null;
   uploading = true;
+  updateRecorder();
+  showRecordStatus("");
   $("upload-progress").hidden = false;
   $("upload-text").textContent = "Sending your take to Studio...";
   $("upload-bar").style.width = "0%";
@@ -77,23 +206,26 @@ function upload(file) {
   request.upload.onprogress = (event) => {
     if (event.lengthComputable) $("upload-bar").style.width = `${Math.round((event.loaded / event.total) * 100)}%`;
   };
+  const failed = () => {
+    uploading = false;
+    if (file.size) retryFile = file;
+    $("upload-text").textContent = "Couldn't send that take.";
+    updateRecorder();
+  };
   request.onload = async () => {
+    if (request.status !== 201) { failed(); return; }
     uploading = false;
-    if (request.status >= 300) {
-      $("upload-text").textContent = "Couldn't send that take. Check your connection and record it again.";
-      return;
-    }
+    updateRecorder();
     $("upload-progress").hidden = true;
-    await refresh();
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    showRecordStatus("Take sent to Studio.");
+    if (await refresh()) $("phone-takes").scrollIntoView({ block: "start" });
   };
-  request.onerror = () => {
-    uploading = false;
-    $("upload-text").textContent = "Couldn't send that take. Check your connection and record it again.";
-  };
+  request.onerror = failed;
   request.send(file);
 }
 
+$("upload-button").addEventListener("click", () => $("record-input").click());
+$("retry-upload").addEventListener("click", () => { if (retryFile) upload(retryFile); });
 $("record-input").addEventListener("change", (event) => {
   const file = event.target.files[0];
   event.target.value = "";
@@ -103,9 +235,23 @@ $("record-input").addEventListener("change", (event) => {
 });
 
 async function refresh() {
-  const response = await fetch(`/api/reels/${encodeURIComponent(reelId)}`);
-  if (!response.ok) { showMessage("This reel couldn't be found. Scan the code on your computer again."); return; }
-  reel = (await response.json()).reel;
+  try {
+    const response = await fetch(`/api/reels/${encodeURIComponent(reelId)}`);
+    if (response.status === 404) {
+      showMessage("This reel couldn't be found. Open the recorder again from Reel maker.");
+      return false;
+    }
+    if (!response.ok) throw new Error("Couldn't load reel");
+    reel = (await response.json()).reel;
+  } catch {
+    showMessage("Couldn't load this reel. Check your connection and open the link in the browser you signed in with.");
+    return false;
+  }
+  if ($("record-controls").hidden) {
+    $("record-controls").hidden = false;
+    showRecordStatus(cameraUnavailable);
+    updateRecorder();
+  }
   $("phone-title").textContent = `${reel.request?.app?.display_name || "Your"} reel`;
   const lines = (reel.script?.lines || []).map((line) => line.say);
   renderScript(lines);
@@ -113,12 +259,13 @@ async function refresh() {
   if (!uploading) renderTakes();
   const version = reel.state?.cuts || 1;
   // Only a finished cut: while Studio is editing, the file may be half written.
-  const editing = reel.status?.stage === "edit" && reel.status?.state !== "done";
-  if (reel.has_reel_video && reel.reel && !editing && version !== shownReelVersion) {
+  const editing = reel.status?.stage === "edit" && reel.status?.state === "working";
+  if (reel.has_reel_video && !editing && version !== shownReelVersion) {
     shownReelVersion = version;
     const slug = (reel.request?.app?.name || "my-app").replace(/[^a-z0-9-]/gi, "");
-    showReady(`${fileUrl("reel.mp4")}?v=${version || 1}`, `${slug}-reel.mp4`, reel.reel?.caption || "");
+    showReady(`${fileUrl("reel.mp4")}?v=${version || 1}`, `${slug}-reel.mp4`, reel.reel?.caption || "", reel.video_file_url);
   }
+  return true;
 }
 
 if (EXAMPLE) {
@@ -128,8 +275,7 @@ if (EXAMPLE) {
   renderScript(EXAMPLE_LINES);
   showReady("/_media/deck-list-reel/deck-list-reel.mp4", "deck-list-reel.mp4", EXAMPLE_CAPTION);
 } else if (!reelId) {
-  showMessage("Open this page from the QR code on your computer's Film your take step.");
-  $("record-label").hidden = true;
+  showMessage("Open the recorder from Reel maker's Film your take screen.");
 } else {
   refresh();
   // The reel shows up here when Studio finishes the edit, without reloading.

@@ -242,6 +242,7 @@ def retry(data_dir: Path, reel_id: str, send: Callable[[str, str], None]) -> Non
 def check_all(data_dir: Path, probes: Probes) -> None:
     for reel in reels.list_reels(data_dir):
         try:
+            reels.save_completed_timing(reels.reel_dir(data_dir, reel["id"]))
             check_reel(data_dir, reel["id"], time.time(), probes)
         except (reels.ReelError, OSError, KeyError, ValueError, TypeError) as error:
             logger.warning("Could not check reel {}: {}", reel["id"], error)

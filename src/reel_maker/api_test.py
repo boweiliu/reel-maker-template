@@ -268,6 +268,32 @@ def test_each_cut_is_numbered_and_a_change_to_the_edit_recuts_the_chosen_take(cl
     assert second["reel"]["caption"] == "Cut from take-1.mp4 with: quieter music"
 
 
+def test_stale_wizard_requests_cannot_restart_a_saved_cut_but_an_explicit_recut_can(
+    client: FlaskClient, reel: dict[str, Any], fake_chat: FakeChat, isolated_app: Path,
+) -> None:
+    reel_id = reel["id"]
+    make_take(client, reel_id)
+    advance(client, reel_id, "edit")
+    first = settle(client, reel_id, "edit")
+    make_take(client, reel_id)
+    sent = len(fake_chat.messages)
+    target = folder_of(isolated_app, reel_id) / "reel.mp4"
+    original = target.read_bytes()
+    assert advance(client, reel_id, "footage").status_code == 409
+    assert advance(client, reel_id, "edit", choice={"take": "take-2.mp4"}).status_code == 409
+    assert get(client, reel_id)["state"]["cuts"] == first["state"]["cuts"]
+    assert target.read_bytes() == original
+    assert len(fake_chat.messages) == sent
+
+    explicit = client.post(f"/api/reels/{reel_id}/advance", json={
+        "stage": "edit", "inputs": {"choice": {"take": "take-2.mp4"}}, "recut": True,
+    })
+    assert explicit.status_code == 200
+    second = settle(client, reel_id, "edit")
+    assert second["state"]["cuts"] == 2 and second["state"]["cut_take"] == "take-2.mp4"
+    assert second["reel"]["caption"] == "Cut from take-2.mp4"
+
+
 def test_a_reel_whose_chat_never_started_cannot_advance(client: FlaskClient, isolated_app: Path) -> None:
     folder = folder_of(isolated_app, "abcdefabcdef")
     write_reel(folder, state={"app": "deck-list", "chat_id": "", "created_at": 1}, status={"stage": "research", "state": "done"})
@@ -477,10 +503,31 @@ def test_there_is_nothing_to_try_again_on_a_finished_stage_or_a_dead_reel(client
 # ---- the pages and small routes ----
 
 
+def test_next_reel_uses_a_completed_stage_even_if_the_creator_did_not_wait(
+    client: FlaskClient, isolated_app: Path,
+) -> None:
+    first = create(client)
+    started_at = first["status"]["requested_at"]
+    assert first["timing"]["samples"] == []
+
+    folder = folder_of(isolated_app, first["id"])
+    reels.write_json(folder, "status.json", {"stage": "research", "state": "done"})
+    finished_at = started_at + 600
+    os.utime(folder / "status.json", (finished_at, finished_at))
+
+    assert advance(client, first["id"], "story", answers={"answers": []}).status_code == 200
+    assert get(client, first["id"])["timing"]["samples"] == []
+    second = create(client)
+    assert second["timing"]["samples"] == [{
+        "stage": "research", "kind": "research", "reel_id": first["id"],
+        "started_at": started_at, "finished_at": pytest.approx(finished_at, abs=0.01, rel=0),
+    }]
+
+
 def test_pages_carry_the_security_policy_and_the_shared_address(client: FlaskClient, fake_chat: FakeChat) -> None:
     fake_chat.inventory = [
         {"name": "reel-maker", "share_url": "https://reel-maker.example.test/"},
-        {"name": "chat", "share_url": "https://chat.example.test/"},
+        {"name": "chat", "label": "chat-different", "share_url": "https://chat.example.test/"},
     ]
     for path in ("/", "/phone"):
         page = client.get(path)
@@ -488,6 +535,7 @@ def test_pages_carry_the_security_policy_and_the_shared_address(client: FlaskCli
         assert "default-src 'self'" in page.headers["Content-Security-Policy"]
         assert 'data-public-address="https://reel-maker.example.test/"' in page.get_data(as_text=True)
         assert 'data-chat-address="https://chat.example.test/"' in page.get_data(as_text=True)
+        assert 'data-chat-label="chat-different"' in page.get_data(as_text=True)
 
 
 def test_a_page_opened_while_the_workspace_is_not_shared_has_no_public_address(client: FlaskClient) -> None:
