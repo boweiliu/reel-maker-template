@@ -29,12 +29,20 @@ The waiting screen uses the median of up to 10 recent completed runs of the same
 records the start and the agent's completion time in each reel's `timing.json`. The estimate describes the usual
 total time for that stage.
 
-Before this workspace has finished a stage once, its usual time stands in: `DEFAULT_STAGE_SECONDS` in
+Before this workspace has finished a stage once, a starting estimate stands in: `DEFAULT_STAGE_SECONDS` in
 `src/reel_maker/reels.py`, which the app sends with each stage's timing and the page carries its own copy of
 (`DEFAULT_STAGE_SECONDS` in `assets/wizard.js`, for a reel recorded before the app sent it). Those numbers are on
 the generous side on purpose: a first step that runs past its estimate reads as broken, one that finishes early
-reads as a pleasant surprise. The first measured run replaces the default, and the example run shows the default
-too, so a first-time viewer sees the same estimate the real thing will give them.
+reads as a pleasant surprise. The first measured run replaces the starting estimate, and the example run shows the
+starting estimate too, so a first-time viewer sees what a first run will be told.
+
+The screen says which of the two it is showing, because only one of them is evidence: a measured estimate reads
+"About 1 min for this step, from 2 past runs" with those runs listed under "Past runs", and a starting estimate
+reads "About 6 min for this step, a starting estimate, not this workspace's own timing yet". Past its usual time,
+a measured stage says "Still working. Past runs took about 1 min." and an unmeasured one says "Still working. No
+timing from this workspace yet; about 6 min is the starting estimate." The starting numbers are changed by
+measured runs, not by guesswork: `research`, `story` and `script` match runs in the workspace that first used
+this app, and `footage`, `edit` and their change requests are still starting estimates with no runs behind them.
 
 ## When something looks wrong
 

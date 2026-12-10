@@ -133,7 +133,7 @@ def test_the_example_run_waits_between_steps_and_skips_ahead(server: str, page: 
     expect(page.locator("#pending-list li")).to_have_count(3)
     expect(page.locator("#skip-wait")).to_have_text("Skip ahead")
     # The example run shows the same estimate a first real run is given.
-    expect(page.locator("#pending-estimate")).to_have_text("Usually about 7 min for this step.")
+    expect(page.locator("#pending-estimate")).to_have_text("About 6 min for this step, a starting estimate, not this workspace's own timing yet.")
     page.locator("#skip-wait").click()
     expect(visible_step(page, "interview")).to_be_visible()
     for _ in range(6):
@@ -210,7 +210,7 @@ def test_a_real_reel_goes_through_every_screen_with_a_stand_in_agent(
         assert re.fullmatch(r"[a-z0-9]{12}", reel_id)
         expect(page.locator("#pending-chat")).to_have_attribute("href", "https://chat.example.test/?chat=chat-1")
         # A first run is told the stage's usual time, not that there is nothing to go on.
-        expect(page.locator("#pending-estimate")).to_have_text("Usually about 7 min for this step.")
+        expect(page.locator("#pending-estimate")).to_have_text("About 6 min for this step, a starting estimate, not this workspace's own timing yet.")
     finally:
         release_research.set()
 
@@ -421,7 +421,9 @@ def test_a_first_run_is_told_the_stage_s_usual_time_before_any_run_is_measured(
     folder = seed_reel(isolated_app, stage="footage", state="working")
     reels.mark_working(folder, "footage")
     page.goto(f"{server}/?reel={REEL}")
-    expect(page.locator("#pending-estimate")).to_have_text("Usually about 8 min for this step.")
+    expect(page.locator("#pending-estimate")).to_have_text(
+        "About 8 min for this step, a starting estimate, not this workspace's own timing yet."
+    )
     expect(page.locator("#pending-timing")).to_be_hidden()
 
     # Past the usual time, the same estimate is carried as the reassurance rather than dropped.
@@ -429,7 +431,7 @@ def test_a_first_run_is_told_the_stage_s_usual_time_before_any_run_is_measured(
     timing["active"]["started_at"] = time.time() - 900
     reels.write_json(folder, "timing.json", timing)
     page.reload()
-    expect(page.locator("#pending-estimate")).to_have_text("Still working. Usual time: about 8 min.")
+    expect(page.locator("#pending-estimate")).to_have_text("Still working. No timing from this workspace yet; about 8 min is the starting estimate.")
 
 
 def test_pending_step_shows_a_measured_estimate_and_opens_the_registered_chat(
@@ -448,7 +450,7 @@ def test_pending_step_shows_a_measured_estimate_and_opens_the_registered_chat(
     chat_address = server.replace("127.0.0.1", "chat-actual.agent-test.localhost") + "/?chat=chat-1"
     page.context.route(chat_address, lambda route: route.fulfill(status=200, content_type="text/html", body="Working chat"))
     page.goto(f"{app_address}/?reel={REEL}")
-    expect(page.locator("#pending-estimate")).to_have_text("About 10 min for this step.")
+    expect(page.locator("#pending-estimate")).to_have_text("About 10 min for this step, from 1 past run.")
     page.get_by_text("Past runs", exact=True).click()
     expect(page.locator("#pending-samples a")).to_have_attribute("href", f"/?reel={previous_id}")
     expect(page.locator("#pending-samples li")).to_contain_text("10 min")

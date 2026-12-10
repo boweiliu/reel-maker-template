@@ -103,7 +103,7 @@ const STAGES = {
 // A stage's usual time before this workspace has measured it (seconds), matching DEFAULT_STAGE_SECONDS in
 // reels.py. Used for a first run, for a reel recorded before the app sent its own default, and for the example run.
 const DEFAULT_STAGE_SECONDS = {
-  research: 420, story: 120, script: 180, "script-change": 120, footage: 480, edit: 360, "edit-change": 240,
+  research: 330, story: 75, script: 90, "script-change": 120, footage: 480, edit: 360, "edit-change": 240,
 };
 const DEFAULT_STAGE_SECONDS_FALLBACK = 180;
 
@@ -542,9 +542,16 @@ function drawEstimate() {
   const usual = usualSeconds < 60 ? "Under a minute" : `About ${Math.round(usualSeconds / 60)} min`;
   const startedAt = EXAMPLE ? Date.now() / 1000 : timing?.started_at;
   const passedUsualTime = Boolean(startedAt) && Date.now() / 1000 - startedAt >= usualSeconds;
+  // The estimate says where it came from. A measured one cites this workspace's own runs, which the "Past runs"
+  // list below shows in full; a starting one says that it is a starting one, because it is not evidence yet.
+  const basis = measured === null
+    ? "a starting estimate, not this workspace's own timing yet"
+    : `from ${samples.length} past ${samples.length === 1 ? "run" : "runs"}`;
   const text = passedUsualTime
-    ? `Still working. Usual time: ${usual.toLowerCase()}.`
-    : measured === null ? `Usually ${usual.toLowerCase()} for this step.` : `${usual} for this step.`;
+    ? measured === null
+      ? `Still working. No timing from this workspace yet; ${usual.toLowerCase()} is the starting estimate.`
+      : `Still working. Past runs took ${usual.toLowerCase()}.`
+    : `${usual} for this step, ${basis}.`;
   if (estimate.textContent !== text) estimate.textContent = text;
   if (!$("pending-samples").childElementCount) {
     $("pending-samples").innerHTML = samples.map((run) => `<li><a href="/?reel=${encodeURIComponent(run.reel_id)}" target="_blank" rel="noopener">${escapeHtml(new Date(run.finished_at * 1000).toLocaleString())}</a> · ${ago(run.finished_at - run.started_at)}</li>`).join("");

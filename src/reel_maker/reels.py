@@ -53,9 +53,9 @@ ESTIMATE_SAMPLE_LIMIT = 10
 # are on the generous side on purpose: a first step that runs past its estimate reads as broken, one that finishes
 # early reads as a pleasant surprise. A finished stage replaces them with the median of the real runs.
 DEFAULT_STAGE_SECONDS = {
-    "research": 420,
-    "story": 120,
-    "script": 180,
+    "research": 330,
+    "story": 75,
+    "script": 90,
     "script-change": 120,
     "footage": 480,
     "edit": 360,
