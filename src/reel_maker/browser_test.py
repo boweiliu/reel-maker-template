@@ -132,6 +132,8 @@ def test_the_example_run_waits_between_steps_and_skips_ahead(server: str, page: 
     expect(page.locator("#pending-title")).to_have_text("Studio is reading up on Deck List")
     expect(page.locator("#pending-list li")).to_have_count(3)
     expect(page.locator("#skip-wait")).to_have_text("Skip ahead")
+    # The example run shows the same estimate a first real run is given.
+    expect(page.locator("#pending-estimate")).to_have_text("Usually about 7 min for this step.")
     page.locator("#skip-wait").click()
     expect(visible_step(page, "interview")).to_be_visible()
     for _ in range(6):
@@ -207,7 +209,8 @@ def test_a_real_reel_goes_through_every_screen_with_a_stand_in_agent(
         reel_id = page.url.split("reel=")[1]
         assert re.fullmatch(r"[a-z0-9]{12}", reel_id)
         expect(page.locator("#pending-chat")).to_have_attribute("href", "https://chat.example.test/?chat=chat-1")
-        expect(page.locator("#pending-estimate")).to_have_text("Time estimate available after this step has run once.")
+        # A first run is told the stage's usual time, not that there is nothing to go on.
+        expect(page.locator("#pending-estimate")).to_have_text("Usually about 7 min for this step.")
     finally:
         release_research.set()
 
@@ -410,6 +413,23 @@ def test_temporary_load_failure_keeps_the_reel_link_and_allows_retry(
     page.get_by_role("button", name="Try again").click()
     expect(visible_step(page, "edit")).to_be_visible()
     expect(page.locator("#desk-share textarea")).to_have_value("Still here")
+
+
+def test_a_first_run_is_told_the_stage_s_usual_time_before_any_run_is_measured(
+    server: str, page: Page, isolated_app: Path,
+) -> None:
+    folder = seed_reel(isolated_app, stage="footage", state="working")
+    reels.mark_working(folder, "footage")
+    page.goto(f"{server}/?reel={REEL}")
+    expect(page.locator("#pending-estimate")).to_have_text("Usually about 8 min for this step.")
+    expect(page.locator("#pending-timing")).to_be_hidden()
+
+    # Past the usual time, the same estimate is carried as the reassurance rather than dropped.
+    timing = reels.read_json(folder, "timing.json") or {}
+    timing["active"]["started_at"] = time.time() - 900
+    reels.write_json(folder, "timing.json", timing)
+    page.reload()
+    expect(page.locator("#pending-estimate")).to_have_text("Still working. Usual time: about 8 min.")
 
 
 def test_pending_step_shows_a_measured_estimate_and_opens_the_registered_chat(

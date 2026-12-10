@@ -26,8 +26,15 @@ Everything it notices and does goes to the reel's `health.json` and shows on the
 ## Time estimates
 
 The waiting screen uses the median of up to 10 recent completed runs of the same kind on this workspace. The app
-records the start and the agent's completion time in each reel's `timing.json`. A new stage shows elapsed time
-until it has a completed run to use. The estimate describes the usual total time for that stage.
+records the start and the agent's completion time in each reel's `timing.json`. The estimate describes the usual
+total time for that stage.
+
+Before this workspace has finished a stage once, its usual time stands in: `DEFAULT_STAGE_SECONDS` in
+`src/reel_maker/reels.py`, which the app sends with each stage's timing and the page carries its own copy of
+(`DEFAULT_STAGE_SECONDS` in `assets/wizard.js`, for a reel recorded before the app sent it). Those numbers are on
+the generous side on purpose: a first step that runs past its estimate reads as broken, one that finishes early
+reads as a pleasant surprise. The first measured run replaces the default, and the example run shows the default
+too, so a first-time viewer sees the same estimate the real thing will give them.
 
 ## When something looks wrong
 

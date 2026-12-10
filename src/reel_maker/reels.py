@@ -49,6 +49,19 @@ JSON_FILES = (
 # megabytes each cannot fill the disk.
 MAX_TAKES = 12
 ESTIMATE_SAMPLE_LIMIT = 10
+# What each stage usually takes, in seconds, before this workspace has a finished run of its own to measure. They
+# are on the generous side on purpose: a first step that runs past its estimate reads as broken, one that finishes
+# early reads as a pleasant surprise. A finished stage replaces them with the median of the real runs.
+DEFAULT_STAGE_SECONDS = {
+    "research": 420,
+    "story": 120,
+    "script": 180,
+    "script-change": 120,
+    "footage": 480,
+    "edit": 360,
+    "edit-change": 240,
+}
+DEFAULT_STAGE_SECONDS_FALLBACK = 180
 # Requests that change a reel's files one at a time: a double click must not start a stage twice.
 REEL_LOCK = threading.RLock()
 REEL_ID_PATTERN = re.compile(r"^[a-z0-9]{12}$")
@@ -226,6 +239,11 @@ def save_completed_timing(folder: Path) -> None:
         write_json(folder, "timing.json", {"completed": [*timing.get("completed", []), sample]})
 
 
+def default_stage_seconds(kind: str) -> int:
+    """The stage's usual time before this workspace has measured it: what a first run is told to expect."""
+    return DEFAULT_STAGE_SECONDS.get(kind, DEFAULT_STAGE_SECONDS_FALLBACK)
+
+
 def mark_working(folder: Path, stage: str, *, kind: str | None = None) -> None:
     save_completed_timing(folder)
     timing = read_json(folder, "timing.json") or {}
@@ -235,6 +253,7 @@ def mark_working(folder: Path, stage: str, *, kind: str | None = None) -> None:
     requested_at = time.time()
     timing["active"] = {
         "stage": stage, "kind": kind, "started_at": requested_at, "samples": completed_samples(folder, kind),
+        "default_seconds": default_stage_seconds(kind),
     }
     write_json(folder, "timing.json", timing)
     write_json(folder, "status.json", {"stage": stage, "state": "working", "items": [], "requested_at": requested_at})

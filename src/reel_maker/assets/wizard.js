@@ -100,6 +100,13 @@ const STAGES = {
   "edit-change": { stage: "edit", title: () => "Studio is making your changes", items: ["Reading your note", "Re-cutting the reel", "Checking every word survived"], lands: "edit" },
 };
 
+// A stage's usual time before this workspace has measured it (seconds), matching DEFAULT_STAGE_SECONDS in
+// reels.py. Used for a first run, for a reel recorded before the app sent its own default, and for the example run.
+const DEFAULT_STAGE_SECONDS = {
+  research: 420, story: 120, script: 180, "script-change": 120, footage: 480, edit: 360, "edit-change": 240,
+};
+const DEFAULT_STAGE_SECONDS_FALLBACK = 180;
+
 const SHOT_LOOK = {
   face: { label: "You, talking to camera", bg: "#3a3a3a" },
   chat: { label: "The chat you built it in", bg: "#f4f1ea" },
@@ -520,20 +527,24 @@ function drawEstimate() {
   const details = $("pending-timing");
   const status = reel?.status;
   const timing = reel?.timing;
-  estimate.hidden = EXAMPLE || status?.state !== "working" || status.stage !== pendingStage;
-  const samples = !estimate.hidden && timing?.started_at === status.requested_at ? timing.samples || [] : [];
+  // The example run shows the same estimate a first real run would: the studio's usual time for the stage.
+  estimate.hidden = !EXAMPLE && (status?.state !== "working" || status.stage !== pendingStage);
+  const samples = !estimate.hidden && !EXAMPLE && timing?.started_at === status?.requested_at ? timing.samples || [] : [];
   details.hidden = !samples.length;
-  if (!samples.length) {
-    estimate.textContent = "Time estimate available after this step has run once.";
-    $("pending-samples").replaceChildren();
-    return;
-  }
+  if (!samples.length) $("pending-samples").replaceChildren();
+  // Before this workspace has finished the stage once, the stage's usual time stands in: a first run is told what
+  // to expect instead of being told nothing.
+  const defaultSeconds = timing?.default_seconds || DEFAULT_STAGE_SECONDS[pendingStage] || DEFAULT_STAGE_SECONDS_FALLBACK;
   const durations = samples.map((run) => run.finished_at - run.started_at).sort((a, b) => a - b);
   const mid = Math.floor(durations.length / 2);
-  const median = durations.length % 2 ? durations[mid] : (durations[mid - 1] + durations[mid]) / 2;
-  const usual = median < 60 ? "Under a minute" : `About ${Math.round(median / 60)} min`;
-  const passedUsualTime = Date.now() / 1000 - timing.started_at >= median;
-  const text = passedUsualTime ? `Still working. Usual time: ${usual.toLowerCase()}.` : `${usual} for this step.`;
+  const measured = durations.length ? (durations.length % 2 ? durations[mid] : (durations[mid - 1] + durations[mid]) / 2) : null;
+  const usualSeconds = measured ?? defaultSeconds;
+  const usual = usualSeconds < 60 ? "Under a minute" : `About ${Math.round(usualSeconds / 60)} min`;
+  const startedAt = EXAMPLE ? Date.now() / 1000 : timing?.started_at;
+  const passedUsualTime = Boolean(startedAt) && Date.now() / 1000 - startedAt >= usualSeconds;
+  const text = passedUsualTime
+    ? `Still working. Usual time: ${usual.toLowerCase()}.`
+    : measured === null ? `Usually ${usual.toLowerCase()} for this step.` : `${usual} for this step.`;
   if (estimate.textContent !== text) estimate.textContent = text;
   if (!$("pending-samples").childElementCount) {
     $("pending-samples").innerHTML = samples.map((run) => `<li><a href="/?reel=${encodeURIComponent(run.reel_id)}" target="_blank" rel="noopener">${escapeHtml(new Date(run.finished_at * 1000).toLocaleString())}</a> · ${ago(run.finished_at - run.started_at)}</li>`).join("");

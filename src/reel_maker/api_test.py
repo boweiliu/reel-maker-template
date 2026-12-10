@@ -509,6 +509,8 @@ def test_next_reel_uses_a_completed_stage_even_if_the_creator_did_not_wait(
     first = create(client)
     started_at = first["status"]["requested_at"]
     assert first["timing"]["samples"] == []
+    # Nothing measured yet: the stage carries its usual time, which is what a first run is shown.
+    assert first["timing"]["default_seconds"] == reels.DEFAULT_STAGE_SECONDS["research"]
 
     folder = folder_of(isolated_app, first["id"])
     reels.write_json(folder, "status.json", {"stage": "research", "state": "done"})
@@ -516,7 +518,9 @@ def test_next_reel_uses_a_completed_stage_even_if_the_creator_did_not_wait(
     os.utime(folder / "status.json", (finished_at, finished_at))
 
     assert advance(client, first["id"], "story", answers={"answers": []}).status_code == 200
-    assert get(client, first["id"])["timing"]["samples"] == []
+    story = get(client, first["id"])["timing"]
+    assert story["samples"] == []
+    assert story["default_seconds"] == reels.DEFAULT_STAGE_SECONDS["story"]
     second = create(client)
     assert second["timing"]["samples"] == [{
         "stage": "research", "kind": "research", "reel_id": first["id"],
