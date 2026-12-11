@@ -58,7 +58,7 @@ DEFAULT_STAGE_SECONDS = {
     "script": 90,
     "script-change": 120,
     "footage": 1200,
-    "edit": 600,
+    "edit": 800,
     "edit-change": 240,
 }
 DEFAULT_STAGE_SECONDS_FALLBACK = 180

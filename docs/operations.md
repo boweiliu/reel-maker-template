@@ -48,7 +48,7 @@ they come from measured runs, not guesswork:
 | `story` | 75s | the same two reels (1.2 min, 1.3 min) |
 | `script` | 90s | the same two reels (1.6 min, 1.4 min) |
 | `footage` | 1200s | a first filming run on a workspace that installed the app (20.4 min); an earlier 8 min guess was 12 minutes short |
-| `edit` | 600s | a starting estimate with no timed run behind it yet |
+| `edit` | 800s | a first editing run on a workspace that installed the app (13.3 min); an earlier 10 min guess was 3 minutes short |
 | `script-change`, `edit-change` | 120s, 240s | starting estimates |
 
 Change a number when a measured run shows it is wrong, so the next workspace's first run starts closer.

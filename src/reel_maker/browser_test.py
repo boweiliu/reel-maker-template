@@ -433,7 +433,7 @@ def test_a_first_run_is_told_the_stage_s_usual_time_before_any_run_is_measured(
 
     # Past the usual time, the same estimate is carried as the reassurance rather than dropped.
     timing = reels.read_json(folder, "timing.json") or {}
-    timing["active"]["started_at"] = time.time() - 900
+    timing["active"]["started_at"] = time.time() - 1500
     reels.write_json(folder, "timing.json", timing)
     page.reload()
     expect(page.locator("#pending-estimate")).to_have_text("Still working. Usually takes about 20 min.")

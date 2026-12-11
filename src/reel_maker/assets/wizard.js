@@ -103,7 +103,7 @@ const STAGES = {
 // How long each stage usually takes (minutes), matching DEFAULT_STAGE_SECONDS in reels.py. Used for a first run,
 // for a reel recorded before the app sent its own default, and for the example run. The whole-reel total on the
 // welcome screen is the sum of the five stages a reel actually walks through, so one table drives both.
-const STAGE_MINUTES = { research: 6, story: 1, script: 2, "script-change": 2, footage: 20, edit: 10, "edit-change": 4 };
+const STAGE_MINUTES = { research: 6, story: 1, script: 2, "script-change": 2, footage: 20, edit: 13, "edit-change": 4 };
 const STAGE_MINUTES_FALLBACK = 3;
 const STAGE_SECONDS = Object.fromEntries(Object.entries(STAGE_MINUTES).map(([key, minutes]) => [key, minutes * 60]));
 const DEFAULT_STAGE_SECONDS_FALLBACK = STAGE_MINUTES_FALLBACK * 60;
