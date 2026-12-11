@@ -100,12 +100,14 @@ const STAGES = {
   "edit-change": { stage: "edit", title: () => "Studio is making your changes", items: ["Reading your note", "Re-cutting the reel", "Checking every word survived"], lands: "edit" },
 };
 
-// A stage's usual time before this workspace has measured it (seconds), matching DEFAULT_STAGE_SECONDS in
-// reels.py. Used for a first run, for a reel recorded before the app sent its own default, and for the example run.
-const DEFAULT_STAGE_SECONDS = {
-  research: 330, story: 75, script: 90, "script-change": 120, footage: 480, edit: 360, "edit-change": 240,
-};
-const DEFAULT_STAGE_SECONDS_FALLBACK = 180;
+// How long each stage usually takes (minutes), matching DEFAULT_STAGE_SECONDS in reels.py. Used for a first run,
+// for a reel recorded before the app sent its own default, and for the example run. The whole-reel total on the
+// welcome screen is the sum of the five stages a reel actually walks through, so one table drives both.
+const STAGE_MINUTES = { research: 6, story: 1, script: 2, "script-change": 2, footage: 20, edit: 10, "edit-change": 4 };
+const STAGE_MINUTES_FALLBACK = 3;
+const STAGE_SECONDS = Object.fromEntries(Object.entries(STAGE_MINUTES).map(([key, minutes]) => [key, minutes * 60]));
+const DEFAULT_STAGE_SECONDS_FALLBACK = STAGE_MINUTES_FALLBACK * 60;
+const WHOLE_REEL_MINUTES = ["research", "story", "script", "footage", "edit"].reduce((total, key) => total + STAGE_MINUTES[key], 0);
 
 const SHOT_LOOK = {
   face: { label: "You, talking to camera", bg: "#3a3a3a" },
@@ -130,6 +132,8 @@ let viewRevision = 0;
 const done = new Set();
 
 const $ = (id) => document.getElementById(id);
+// Before anyone starts: what the whole thing costs them in waiting, so the length is not a surprise halfway in.
+$("welcome-time").textContent = `About ${Math.round(WHOLE_REEL_MINUTES / 5) * 5} minutes of Studio work, and a couple of minutes of yours to film the take. Most of it runs on its own: you can leave the window and come back.`;
 const escapeHtml = (text) => String(text ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const appName = () => reel?.request?.app?.display_name || "your app";
 const mediaUrl = (file) => (EXAMPLE ? `/_media/deck-list-reel/${file}` : `/api/reels/${reelId}/files/${file}`);
@@ -534,7 +538,7 @@ function drawEstimate() {
   if (!samples.length) $("pending-samples").replaceChildren();
   // Before this workspace has finished the stage once, the stage's usual time stands in: a first run is told what
   // to expect instead of being told nothing.
-  const defaultSeconds = timing?.default_seconds || DEFAULT_STAGE_SECONDS[pendingStage] || DEFAULT_STAGE_SECONDS_FALLBACK;
+  const defaultSeconds = timing?.default_seconds || STAGE_SECONDS[pendingStage] || DEFAULT_STAGE_SECONDS_FALLBACK;
   const durations = samples.map((run) => run.finished_at - run.started_at).sort((a, b) => a - b);
   const mid = Math.floor(durations.length / 2);
   const measured = durations.length ? (durations.length % 2 ? durations[mid] : (durations[mid - 1] + durations[mid]) / 2) : null;
@@ -542,16 +546,11 @@ function drawEstimate() {
   const usual = usualSeconds < 60 ? "Under a minute" : `About ${Math.round(usualSeconds / 60)} min`;
   const startedAt = EXAMPLE ? Date.now() / 1000 : timing?.started_at;
   const passedUsualTime = Boolean(startedAt) && Date.now() / 1000 - startedAt >= usualSeconds;
-  // The estimate says where it came from. A measured one cites this workspace's own runs, which the "Past runs"
-  // list below shows in full; a starting one says that it is a starting one, because it is not evidence yet.
-  const basis = measured === null
-    ? "a starting estimate, not this workspace's own timing yet"
-    : `from ${samples.length} past ${samples.length === 1 ? "run" : "runs"}`;
+  // One plain line for the person waiting: how long this takes, and what it means if it runs over. Where the
+  // number came from (the app's own timing, refined by finished runs here) is not their problem.
   const text = passedUsualTime
-    ? measured === null
-      ? `Still working. No timing from this workspace yet; ${usual.toLowerCase()} is the starting estimate.`
-      : `Still working. Past runs took ${usual.toLowerCase()}.`
-    : `${usual} for this step, ${basis}.`;
+    ? `Still working. Usually takes ${usual.toLowerCase()}.`
+    : `${usual} for this step.`;
   if (estimate.textContent !== text) estimate.textContent = text;
   if (!$("pending-samples").childElementCount) {
     $("pending-samples").innerHTML = samples.map((run) => `<li><a href="/?reel=${encodeURIComponent(run.reel_id)}" target="_blank" rel="noopener">${escapeHtml(new Date(run.finished_at * 1000).toLocaleString())}</a> · ${ago(run.finished_at - run.started_at)}</li>`).join("");

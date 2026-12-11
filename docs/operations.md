@@ -36,13 +36,22 @@ the generous side on purpose: a first step that runs past its estimate reads as 
 reads as a pleasant surprise. The first measured run replaces the starting estimate, and the example run shows the
 starting estimate too, so a first-time viewer sees what a first run will be told.
 
-The screen says which of the two it is showing, because only one of them is evidence: a measured estimate reads
-"About 1 min for this step, from 2 past runs" with those runs listed under "Past runs", and a starting estimate
-reads "About 6 min for this step, a starting estimate, not this workspace's own timing yet". Past its usual time,
-a measured stage says "Still working. Past runs took about 1 min." and an unmeasured one says "Still working. No
-timing from this workspace yet; about 6 min is the starting estimate." The starting numbers are changed by
-measured runs, not by guesswork: `research`, `story` and `script` match runs in the workspace that first used
-this app, and `footage`, `edit` and their change requests are still starting estimates with no runs behind them.
+The screen says one thing either way: "About 1 min for this step", and past that time "Still working. Usually
+takes about 1 min." Where the number came from is not the waiting person's problem, so the page never explains it.
+
+Almost every run is a first run on its own workspace, so the starting numbers are the ones that matter most and
+they come from measured runs, not guesswork:
+
+| Stage | Starting estimate | Where it comes from |
+| --- | --- | --- |
+| `research` | 330s | the two reels that first ran this app (6.5 min, 4.4 min) |
+| `story` | 75s | the same two reels (1.2 min, 1.3 min) |
+| `script` | 90s | the same two reels (1.6 min, 1.4 min) |
+| `footage` | 1200s | a first filming run on a workspace that installed the app (20.4 min); an earlier 8 min guess was 12 minutes short |
+| `edit` | 600s | a starting estimate with no timed run behind it yet |
+| `script-change`, `edit-change` | 120s, 240s | starting estimates |
+
+Change a number when a measured run shows it is wrong, so the next workspace's first run starts closer.
 
 ## When something looks wrong
 
