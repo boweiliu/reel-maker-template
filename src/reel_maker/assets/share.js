@@ -21,7 +21,7 @@ function renderShare(root, { videoUrl, fileName, caption, filesUrl, sharePage })
     <div class="share-main ${filesUrl ? "has-file" : ""}">
       <a class="primary" data-role="save" href="${videoUrl}" download="${fileName}">Save the video</a>
       <a class="primary" data-role="files" target="_blank" rel="noopener">Open in Files</a>
-      <button class="primary dark" type="button" data-role="share" hidden>Prepare to share</button>
+      <button class="ghost" type="button" data-role="share" hidden>Prepare to share</button>
       <a class="ghost" data-role="share-browser" target="_blank" rel="noopener" hidden>Share in browser</a>
     </div>
     <div class="share-label">Caption</div>

@@ -36,6 +36,27 @@ video, copy the caption and open the platform's upload page: no platform lets an
 - Takes uploaded straight from the phone page to the app, kept under `data/.apps/reel-maker/`.
 - Real state per reel (answers, script versions, takes, reel versions) instead of the hard-coded example.
 
+## Look
+
+The app wears Studio's own look, so it reads as part of the workspace rather than a page that happens to sit in a
+window. `src/reel_maker/assets/style.css` holds the tokens; the values are the workspace's
+(`.agents/skills/imbue-art-director/SKILL.md`, "Product interface" and "The workspace").
+
+- **Color.** Every color is a token at the top of the stylesheet: warm neutrals (`#FFFDFA` page, `#FCF8F0` sidebar,
+  `#FFFFFF` cards), `#25211A` text, `#E9E4D9` edges, and **Courage `#492222`** for the main action, focus and
+  selection. Red (`#F50D00`) is the app's mark — the icon and nothing else — so the interface never reads as a warning.
+  Status colors are the workspace's: `#22A06B` done, `#D83A2C` error, `#B45309` warning.
+- **Type.** System sans for reading text (24px page titles, 20px section titles, 14px body, 13px controls and rows,
+  12px captions and eyebrow labels). The mono stack is only for machine text: the phone link and the timecode.
+- **Shape.** 12px radius on controls and cards, 6px on badges and the small inline fills, 16px on the largest
+  surfaces (the QR card, the reel video), and fully round for pills and dots. Buttons are 34px tall, 28px small.
+- **One primary per view.** Everything else is a secondary (white with an edge).
+- **Labels lead.** Small uppercase eyebrow labels introduce a block (`CAPTION`, `UPLOAD MANUALLY`, `YOUR REELS`),
+  and there is one page title per screen.
+
+If the workspace is themed differently, this palette is what the app keeps: it is its own look, on Studio's tokens,
+not a participant in the workspace theme.
+
 ## Rules
 
 - The creator's real data never goes on screen: footage is filmed on a private copy of their app with made-up data
