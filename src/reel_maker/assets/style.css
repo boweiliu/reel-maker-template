@@ -87,6 +87,14 @@ body[data-studio-shell="true"] .topbar .brand { display: none; }
 .step { flex: 1; }
 .step-nav { position: sticky; bottom: 0; background: var(--paper); border-top: 1px solid var(--line); padding: 12px 0; margin-top: 26px; display: flex; align-items: center; gap: 12px; }
 .step-nav .primary { margin-left: auto; }
+/* One primary per view: on the interview the question's own "Next question" leads, and the footer's
+   way out of the step is a secondary. */
+.panel:has(.step[data-step="interview"]:not([hidden])) .step-nav .primary {
+  background: var(--surface); color: var(--ink); border-color: var(--line); margin-left: auto;
+}
+.panel:has(.step[data-step="interview"]:not([hidden])) .step-nav .primary:not(:disabled):hover {
+  background: var(--sidebar); border-color: var(--line-strong);
+}
 .working { color: var(--muted); font-size: 13px; margin-left: auto; }
 .working + .primary { margin-left: 0; }
 
